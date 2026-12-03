@@ -45,7 +45,7 @@ from document_export import export_document, markdown_from_pdf
 from translations import current_language, initialize_language, tr
 from tool_help import tool_hint
 from search_query import SearchQuery, SearchSyntaxError
-from session_recovery import RecoveryJournal, interrupted_sessions, retain_unrecovered
+from session_recovery import RecoveryJournal, discard_session, interrupted_sessions, retain_unrecovered
 from pdf_print import document_sizes, print_pages
 from pdf_print_dialog import PrintDialog
 from pdf_archive import PROFILES, archive_tools, export_archive
@@ -3768,10 +3768,19 @@ class PDFiu(QMainWindow):
         if not sessions or self.job is not None:
             return
         count = sum(len(records) for _, records in sessions)
-        if QMessageBox.question(
+        answer = QMessageBox.question(
             self, tr("Recuperar cambios"),
             tr("Se encontraron {0} PDF con cambios pendientes. ¿Abrir las copias de recuperación?").format(count),
-        ) != QMessageBox.StandardButton.Yes:
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.Yes,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            if answer == QMessageBox.StandardButton.No:
+                for manifest, _ in sessions:
+                    try:
+                        discard_session(manifest)
+                    except OSError:
+                        pass
             return
         recovered = 0
         for manifest, records in sessions:

@@ -4,6 +4,7 @@ from pathlib import Path
 import ctypes
 import json
 import os
+import shutil
 
 from pdf_ops import atomic_output
 
@@ -87,3 +88,11 @@ def retain_unrecovered(manifest, records):
     journal["documents"] = records
     with atomic_output(manifest) as temporary:
         temporary.write_text(json.dumps(journal, ensure_ascii=False), encoding="utf-8")
+
+
+def discard_session(manifest):
+    manifest = Path(manifest)
+    manifest.unlink(missing_ok=True)
+    parent = manifest.parent
+    if parent.name.startswith("pdfiu-") and parent.is_dir():
+        shutil.rmtree(parent, ignore_errors=True)

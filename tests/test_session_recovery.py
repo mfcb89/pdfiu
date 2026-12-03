@@ -62,6 +62,29 @@ class SessionRecoveryTests(unittest.TestCase):
             retain_unrecovered(manifest, [])
             self.assertFalse(manifest.exists())
 
+    def test_discard_session_removes_manifest_and_temp_folder(self):
+        from session_recovery import RecoveryJournal, discard_session, interrupted_sessions
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            session_dir = root / "pdfiu-discard-test"
+            session_dir.mkdir()
+            pdf = session_dir / "trabajo.pdf"
+            pdf.write_bytes(b"%PDF-1.4\n%%EOF\n")
+
+            journal = RecoveryJournal(session_dir)
+            journal.write([DummyDoc(path=pdf, name="trabajo.pdf", dirty=True, page=1)])
+            manifest = session_dir / "recovery.json"
+            data = json.loads(manifest.read_text(encoding="utf-8"))
+            data["pid"] = 99999999
+            manifest.write_text(json.dumps(data), encoding="utf-8")
+
+            self.assertEqual(len(list(interrupted_sessions(root))), 1)
+            discard_session(manifest)
+            self.assertFalse(manifest.exists())
+            self.assertFalse(session_dir.exists())
+            self.assertEqual(list(interrupted_sessions(root)), [])
+
 
 if __name__ == "__main__":
     unittest.main()
