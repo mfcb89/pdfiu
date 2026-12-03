@@ -1527,6 +1527,19 @@ class PageList(QListWidget):
             return [Path(url.toLocalFile()) for url in urls]
         return []
 
+    @staticmethod
+    def openable_paths(mime):
+        from pdf_ops import is_image_path
+
+        urls = mime.urls()
+        if urls and all(
+            url.isLocalFile()
+            and (Path(url.toLocalFile()).suffix.lower() == ".pdf" or is_image_path(url.toLocalFile()))
+            for url in urls
+        ):
+            return [Path(url.toLocalFile()) for url in urls]
+        return []
+
     def startDrag(self, _actions):
         self.window.view.finish_inline()
         path = self.window.path

@@ -329,6 +329,32 @@ class UiSmokeTests(unittest.TestCase):
             finally:
                 dialog.close()
 
+    def test_drag_and_drop_image_accepts_common_formats(self):
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from PIL import Image
+        from PySide6.QtCore import QMimeData, QUrl
+        from PySide6.QtWidgets import QApplication
+        from pdfiu_views import PageList
+
+        _ = QApplication.instance() or QApplication([])
+        with TemporaryDirectory() as tmp:
+            jpg = Path(tmp) / "foto.jpg"
+            png = Path(tmp) / "captura.png"
+            txt = Path(tmp) / "notas.txt"
+            Image.new("RGB", (80, 60), (10, 80, 160)).save(jpg, format="JPEG")
+            Image.new("RGB", (80, 60), (160, 80, 10)).save(png, format="PNG")
+            txt.write_text("hola", encoding="utf-8")
+
+            mime_imgs = QMimeData()
+            mime_imgs.setUrls([QUrl.fromLocalFile(str(jpg)), QUrl.fromLocalFile(str(png))])
+            self.assertEqual(PageList.openable_paths(mime_imgs), [jpg, png])
+
+            mime_bad = QMimeData()
+            mime_bad.setUrls([QUrl.fromLocalFile(str(jpg)), QUrl.fromLocalFile(str(txt))])
+            self.assertEqual(PageList.openable_paths(mime_bad), [])
+
 
 if __name__ == "__main__":
     unittest.main()

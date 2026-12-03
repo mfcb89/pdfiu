@@ -672,6 +672,7 @@
   "Imprimir: intervalo elegido en la impresora.": "Print: range selected in printer settings.",
   "Imprimir: página de vista previa ({0}).": "Print: preview page ({0}).",
   "Imprimir: todo el PDF.": "Print: entire PDF.",
+  "Imágenes (*.jpg *.jpeg *.jfif *.png *.tif *.tiff *.bmp *.webp *.gif *.ico)": "Images (*.jpg *.jpeg *.jfif *.png *.tif *.tiff *.bmp *.webp *.gif *.ico)",
   "Imágenes (*.jpg *.jpeg *.png *.tif *.tiff *.bmp *.webp)": "Images (*.jpg *.jpeg *.png *.tif *.tiff *.bmp *.webp)",
   "Imágenes y PDF (*.png *.jpg *.jpeg *.webp *.bmp *.pdf)": "Images and PDF (*.png *.jpg *.jpeg *.webp *.bmp *.pdf)",
   "Imágenes.pdf": "Images.pdf",

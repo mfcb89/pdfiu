@@ -335,6 +335,35 @@ class PdfOpsTests(unittest.TestCase):
                 xobjs = reader.pages[0]["/Resources"].get("/XObject", {})
                 self.assertGreater(len(xobjs), 0)
 
+    def test_images_to_pdf_supports_common_formats_and_multipage_tiff(self):
+        from PIL import Image
+        from pypdf import PdfReader
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            jpg = root / "foto.jpg"
+            png = root / "transp.png"
+            webp = root / "web.webp"
+            bmp = root / "plano.bmp"
+            gif = root / "icono.gif"
+            tiff = root / "multi.tiff"
+            out = root / "converted.pdf"
+
+            Image.new("RGB", (120, 80), (40, 120, 200)).save(jpg, format="JPEG")
+            Image.new("RGBA", (100, 100), (200, 40, 40, 128)).save(png, format="PNG")
+            Image.new("RGB", (90, 90), (40, 180, 90)).save(webp, format="WEBP")
+            Image.new("RGB", (80, 60), (220, 200, 50)).save(bmp, format="BMP")
+            Image.new("P", (64, 64)).save(gif, format="GIF")
+            f1 = Image.new("RGB", (100, 80), (10, 20, 30))
+            f2 = Image.new("RGB", (100, 80), (180, 190, 200))
+            f1.save(tiff, format="TIFF", save_all=True, append_images=[f2])
+
+            sources = [(p, 0) for p in (jpg, png, webp, bmp, gif, tiff)]
+            self.pdf_ops.images_to_pdf(sources, out, lambda *_: None)
+            reader = PdfReader(str(out))
+            # 5 single images + 2 frames in multi-page TIFF = 7 pages
+            self.assertEqual(len(reader.pages), 7)
+
     def test_readonly_form_field_text_is_selectable_and_searchable(self):
         from pypdf import PdfReader
         from reportlab.pdfgen.canvas import Canvas

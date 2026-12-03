@@ -661,27 +661,51 @@ def blank_pdf(destination, width, height):
     save_writer(writer, destination)
 
 
+IMAGE_EXTENSIONS = frozenset({
+    ".jpg", ".jpeg", ".jfif", ".png", ".webp", ".bmp",
+    ".tif", ".tiff", ".gif", ".ico", ".ppm", ".pgm", ".pbm",
+})
+
+
+def is_image_path(path):
+    return Path(path).suffix.lower() in IMAGE_EXTENSIONS
+
+
 def images_to_pdf(sources, destination, progress):
-    from PIL import Image, ImageOps
+    from PIL import Image, ImageOps, ImageSequence
 
     with atomic_output(destination) as temporary:
         output = Canvas(str(temporary), pageCompression=1)
+        written_pages = 0
         for index, (path, angle) in enumerate(sources):
             progress(index + 1, len(sources))
             with Image.open(path) as original:
-                image = ImageOps.exif_transpose(original)
-                if angle:
-                    image = image.rotate(-angle, expand=True)
-                landscape = image.width > image.height
-                width, height = (842, 595) if landscape else (595, 842)
-                scale = min((width - 36) / image.width, (height - 36) / image.height)
-                w, h = image.width * scale, image.height * scale
-                output.setPageSize((width, height))
-                output.drawImage(ImageReader(image.convert("RGBA")), (width - w) / 2, (height - h) / 2,
-                                 w, h, mask="auto")
-                output.showPage()
+                frames = (
+                    list(ImageSequence.Iterator(original))
+                    if getattr(original, "n_frames", 1) > 1 and (original.format or "").upper() == "TIFF"
+                    else [original]
+                )
+                for frame in frames:
+                    image = ImageOps.exif_transpose(frame)
+                    if angle:
+                        image = image.rotate(-angle, expand=True)
+                    landscape = image.width > image.height
+                    width, height = (842, 595) if landscape else (595, 842)
+                    scale = min((width - 36) / max(1, image.width), (height - 36) / max(1, image.height))
+                    w, h = image.width * scale, image.height * scale
+                    output.setPageSize((width, height))
+                    if image.mode in ("RGBA", "LA") or (image.mode == "P" and "transparency" in image.info):
+                        rgba = image.convert("RGBA")
+                        bg = Image.new("RGB", rgba.size, (255, 255, 255))
+                        bg.paste(rgba, mask=rgba.split()[-1])
+                        render_img = bg
+                    else:
+                        render_img = image.convert("RGB")
+                    output.drawImage(ImageReader(render_img), (width - w) / 2, (height - h) / 2, w, h)
+                    output.showPage()
+                    written_pages += 1
         output.save()
-        if len(reader_for(temporary).pages) != len(sources):
+        if len(reader_for(temporary).pages) < len(sources) or written_pages == 0:
             raise ValueError(tr("No se pudieron convertir todas las imágenes."))
 
 

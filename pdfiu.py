@@ -32,7 +32,7 @@ from PySide6.QtWidgets import (
 from pdf_ops import (
     Coordinates, OperationCancelled, ProtectedPdf, add_batch_note, add_header_footer, add_review_annotation, add_shape, add_signature_stamp, add_surface_annotation, add_text, atomic_output, blank_pdf,
     change_annotation_box, clear_form, compress_copy, convert_hybrid_form, document_text, edit_pages, estimate_compression, fill_form, flatten_form, form_fields,
-    has_signed_fields, has_xfa, images_to_pdf, insert_pages,
+    has_signed_fields, has_xfa, images_to_pdf, insert_pages, is_image_path,
     merge, ocr_document, page_range, page_text, pages_per_sheet, pdf_has_signatures, pdfium_reader, project_signature_box, protect_copy, reader_for,
     redact_copy, redact_searchable_copy, remove_review_annotation, render_page, render_page_tile, replace_text_block, review_annotations, search_advanced_document,
     signature_boxes, signature_plan, signature_value, signature_widgets, split_pdf, surface_records, text_block_at, unlock_pdf,
@@ -1121,7 +1121,7 @@ class PDFiu(QMainWindow):
         if self.job is not None:
             return
         paths, _ = QFileDialog.getOpenFileNames(self, tr("Elegir imágenes"), filter=
-                                               tr("Imágenes (*.jpg *.jpeg *.png *.tif *.tiff *.bmp *.webp)"))
+                                               tr("Imágenes (*.jpg *.jpeg *.jfif *.png *.tif *.tiff *.bmp *.webp *.gif *.ico)"))
         if not paths:
             return
         dialog = QDialog(self)
@@ -1172,8 +1172,13 @@ class PDFiu(QMainWindow):
             return
         self.make_image_pdf([(source, 0)], temporary_image=source)
 
-    def make_image_pdf(self, files, *, temporary_image=None):
+    def make_image_pdf(self, files, *, temporary_image=None, name=None):
         destination = self.scratch_path()
+        if name is None:
+            if len(files) == 1 and temporary_image is None:
+                name = f"{Path(files[0][0]).stem}.pdf"
+            else:
+                name = tr("Imágenes.pdf")
 
         def convert(progress):
             try:
@@ -1183,8 +1188,19 @@ class PDFiu(QMainWindow):
                     temporary_image.unlink(missing_ok=True)
 
         self.start_job(tr("Convirtiendo imágenes…"), convert,
-                       lambda _: self.new_work_document(destination, name=tr("Imágenes.pdf"), dirty=True),
+                       lambda _: self.new_work_document(destination, name=name, dirty=True),
                        progress_label=tr("Convirtiendo imagen"), cancellable=True)
+
+    def open_input_paths(self, paths):
+        if self.job is not None:
+            return
+        pdfs = [Path(p) for p in paths if Path(p).suffix.lower() == ".pdf"]
+        images = [Path(p) for p in paths if is_image_path(p)]
+        for path in pdfs:
+            self.open_path(path)
+        if images:
+            doc_name = f"{images[0].stem}.pdf" if len(images) == 1 else tr("Imágenes.pdf")
+            self.make_image_pdf([(p, 0) for p in images], name=doc_name)
 
     def reload_saved_pdf(self):
         source = self.saved_path or self.protected_source
@@ -4481,19 +4497,18 @@ class PDFiu(QMainWindow):
         return signed
 
     def dragEnterEvent(self, event):
-        if self.job is None and PageList.pdf_paths(event.mimeData()) and event.possibleActions() & Qt.DropAction.CopyAction:
+        if self.job is None and PageList.openable_paths(event.mimeData()) and event.possibleActions() & Qt.DropAction.CopyAction:
             event.setDropAction(Qt.DropAction.CopyAction)
             event.accept()
         else:
             event.ignore()
 
     def dropEvent(self, event):
-        paths = PageList.pdf_paths(event.mimeData())
+        paths = PageList.openable_paths(event.mimeData())
         if not paths or self.job is not None or not event.possibleActions() & Qt.DropAction.CopyAction:
             event.ignore()
             return
-        for path in paths:
-            self.open_path(path)
+        self.open_input_paths(paths)
         event.setDropAction(Qt.DropAction.CopyAction)
         event.accept()
 
@@ -6767,8 +6782,13 @@ class PDFiuApplication(QApplication):
         if self._window is None:
             self._pending_files.append(path)
             return
-        if Path(path).suffix.lower() == ".pdf":
+        suffix = Path(path).suffix.lower()
+        if suffix == ".pdf":
             self._window.open_path(path)
+            self._window.raise_()
+            self._window.activateWindow()
+        elif is_image_path(path):
+            self._window.open_input_paths([path])
             self._window.raise_()
             self._window.activateWindow()
 
@@ -6819,9 +6839,9 @@ def main():
 
         QTimer.singleShot(0, combine_selection)
     elif len(sys.argv) >= 2:
-        for arg in sys.argv[1:]:
-            if Path(arg).suffix.lower() == ".pdf":
-                window.open_path(arg)
+        cli_paths = [arg for arg in sys.argv[1:] if Path(arg).suffix.lower() == ".pdf" or is_image_path(arg)]
+        if cli_paths:
+            QTimer.singleShot(0, lambda: window.open_input_paths(cli_paths))
     return application.exec()
 
 

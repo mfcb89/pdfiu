@@ -43,6 +43,8 @@ spanish.StartApp=Abrir PDFiu
 english.StartApp=Open PDFiu
 spanish.CombinePDFs=Combinar archivos con PDFiu
 english.CombinePDFs=Merge files with PDFiu
+spanish.ConvertToPDF=Convertir a PDF con PDFiu
+english.ConvertToPDF=Convert to PDF with PDFiu
 spanish.AppDescription=Lector y editor de documentos PDF.
 english.AppDescription=PDF reader and editor.
 spanish.PDFDocument=Documento PDF
@@ -84,7 +86,19 @@ Root: HKCU; Subkey: "Software\Classes\PDFiu.Document\DefaultIcon"; ValueType: st
 Root: HKCU; Subkey: "Software\Classes\PDFiu.Document\shell\open\command"; ValueType: string; ValueData: """{app}\PDFiu.exe"" ""%1"""
 Root: HKCU; Subkey: "Software\Classes\Applications\PDFiu.exe"; ValueType: string; ValueName: "FriendlyAppName"; ValueData: "PDFiu"; Flags: uninsdeletekey
 Root: HKCU; Subkey: "Software\Classes\Applications\PDFiu.exe\SupportedTypes"; ValueType: string; ValueName: ".pdf"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\Applications\PDFiu.exe\SupportedTypes"; ValueType: string; ValueName: ".jpg"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\Applications\PDFiu.exe\SupportedTypes"; ValueType: string; ValueName: ".jpeg"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\Applications\PDFiu.exe\SupportedTypes"; ValueType: string; ValueName: ".jfif"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\Applications\PDFiu.exe\SupportedTypes"; ValueType: string; ValueName: ".png"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\Applications\PDFiu.exe\SupportedTypes"; ValueType: string; ValueName: ".webp"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\Applications\PDFiu.exe\SupportedTypes"; ValueType: string; ValueName: ".bmp"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\Applications\PDFiu.exe\SupportedTypes"; ValueType: string; ValueName: ".tif"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\Applications\PDFiu.exe\SupportedTypes"; ValueType: string; ValueName: ".tiff"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\Applications\PDFiu.exe\SupportedTypes"; ValueType: string; ValueName: ".gif"; ValueData: ""
 Root: HKCU; Subkey: "Software\Classes\Applications\PDFiu.exe\shell\open\command"; ValueType: string; ValueData: """{app}\PDFiu.exe"" ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\image\shell\PDFiu.ConvertToPDF"; ValueType: string; ValueData: "{cm:ConvertToPDF}"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\image\shell\PDFiu.ConvertToPDF"; ValueType: string; ValueName: "Icon"; ValueData: """{app}\PDFiu.exe"",0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\image\shell\PDFiu.ConvertToPDF\command"; ValueType: string; ValueData: """{app}\PDFiu.exe"" ""%1"""
 Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.pdf\shell\PDFiu.Combine"; ValueType: string; ValueData: "{cm:CombinePDFs}"; Flags: uninsdeletekey
 Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.pdf\shell\PDFiu.Combine"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
 Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.pdf\shell\PDFiu.Combine"; ValueType: string; ValueName: "Icon"; ValueData: """{app}\PDFiu.exe"",0"
