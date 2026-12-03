@@ -1043,6 +1043,10 @@ class ContinuousPageView(PageView):
         self.search_items = {}
         self.active_index = None
         self.positioning = False
+        self._pdfium_cm = None
+        self._pdfium_doc = None
+        self._pdfium_key = None
+        self._large_document = False
         for scrollbar in (self.verticalScrollBar(), self.horizontalScrollBar()):
             scrollbar.valueChanged.connect(self.schedule_pages)
         self.scroll_render = QTimer(self)
@@ -1050,15 +1054,52 @@ class ContinuousPageView(PageView):
         self.scroll_render.setInterval(35)
         self.scroll_render.timeout.connect(self.render_visible)
 
+    def pdfium_document(self):
+        if not self.source:
+            return None
+        key = (str(self.source), self.password)
+        if self._pdfium_doc is not None and self._pdfium_key == key:
+            return self._pdfium_doc
+        self.close_pdfium_document()
+        cm = pdfium_reader(self.source, password=self.password)
+        doc = cm.__enter__()
+        self._pdfium_cm = cm
+        self._pdfium_doc = doc
+        self._pdfium_key = key
+        return self._pdfium_doc
+
+    def close_pdfium_document(self):
+        cm = self._pdfium_cm
+        doc = self._pdfium_doc
+        self._pdfium_cm = None
+        self._pdfium_doc = None
+        self._pdfium_key = None
+        if cm is not None:
+            try:
+                cm.__exit__(None, None, None)
+            except Exception:
+                pass
+        elif doc is not None:
+            try:
+                doc.close()
+            except Exception:
+                pass
+
+    def closeEvent(self, event):
+        self.close_pdfium_document()
+        super().closeEvent(event)
+
     def schedule_pages(self):
         if self.source and not self.positioning:
             self.scroll_render.start()
 
     def reset_document(self):
+        self.close_pdfium_document()
         self.set_search_ranges({})
         self.stop_space_pan()
         self.source = None
         self.password = None
+        self._large_document = False
         self.scroll_render.stop()
         self.zoom_render.stop()
         self.set_mode(None)
@@ -1095,8 +1136,14 @@ class ContinuousPageView(PageView):
             self.scene().clear()
             self.rendered.clear()
             self.tiles.clear()
+            self.close_pdfium_document()
             self.source = path
             self.password = password
+            try:
+                self._large_document = Path(path).stat().st_size >= 50_000_000
+            except OSError:
+                self._large_document = False
+            self.scroll_render.setInterval(120 if self._large_document else 35)
             self._page_sizes = list(sizes)
             self.frames = []
             self.bottoms = []
@@ -1207,7 +1254,7 @@ class ContinuousPageView(PageView):
             self.positioning = False
         self.schedule_pages()
 
-    def render_items(self, indices, *, visible=None):
+    def render_items(self, indices, *, visible=None, max_pages=None):
         desired = {}
         for index in indices:
             rect = self.frames[index]
@@ -1223,27 +1270,35 @@ class ContinuousPageView(PageView):
             if previous is None or abs(size - previous[2]) > tolerance:
                 desired[index] = size
         if not desired:
-            return
-        with pdfium_reader(self.source, password=self.password) as document:
-            for index, size in desired.items():
-                rect = self.frames[index]
-                image, mapping = render_page(document, index, width=size, with_coordinates=True)
-                sx, sy = rect.width()/image.width, rect.height()/image.height
-                r = tuple(axis/sx for axis in mapping.right)
-                d = tuple(axis/sy for axis in mapping.down)
-                origin = tuple(value - rect.left()*rx - rect.top()*dy for value, rx, dy in zip(mapping.origin, r, d))
-                coords = Coordinates(origin, r, d)
-                if index in self.rendered:
-                    item = self.rendered[index][0]
-                    item.setPixmap(QPixmap.fromImage(as_qimage(image)))
-                else:
-                    item = self.scene().addPixmap(QPixmap.fromImage(as_qimage(image)))
-                    item.setTransformationMode(Qt.TransformationMode.SmoothTransformation)
-                    item.setZValue(-2)
-                    item.setPos(rect.topLeft())
-                item.setTransform(QTransform.fromScale(sx, sy))
-                self.update_raster_interpolation(item)
-                self.rendered[index] = (item, coords, image.width)
+            return False
+        items = list(desired.items())
+        has_more = False
+        if max_pages is not None and len(items) > max_pages:
+            items = items[:max_pages]
+            has_more = True
+        document = self.pdfium_document()
+        if document is None:
+            return False
+        for index, size in items:
+            rect = self.frames[index]
+            image, mapping = render_page(document, index, width=size, with_coordinates=True)
+            sx, sy = rect.width()/image.width, rect.height()/image.height
+            r = tuple(axis/sx for axis in mapping.right)
+            d = tuple(axis/sy for axis in mapping.down)
+            origin = tuple(value - rect.left()*rx - rect.top()*dy for value, rx, dy in zip(mapping.origin, r, d))
+            coords = Coordinates(origin, r, d)
+            if index in self.rendered:
+                item = self.rendered[index][0]
+                item.setPixmap(QPixmap.fromImage(as_qimage(image)))
+            else:
+                item = self.scene().addPixmap(QPixmap.fromImage(as_qimage(image)))
+                item.setTransformationMode(Qt.TransformationMode.SmoothTransformation)
+                item.setZValue(-2)
+                item.setPos(rect.topLeft())
+            item.setTransform(QTransform.fromScale(sx, sy))
+            self.update_raster_interpolation(item)
+            self.rendered[index] = (item, coords, image.width)
+        return has_more
 
     def update_zoom_interpolation(self):
         for item, _, _ in self.rendered.values():
@@ -1274,16 +1329,18 @@ class ContinuousPageView(PageView):
         pending = required.keys() - self.tiles.keys()
         if not pending:
             return
-        with pdfium_reader(self.source, password=self.password) as document:
-            for key in sorted(pending):
-                index, _, left, top = key
-                image = render_page_tile(document, index, scale * 96 / 72, required[key])
-                item = self.scene().addPixmap(QPixmap.fromImage(as_qimage(image)))
-                frame = self.frames[index]
-                item.setPos(frame.left() + left / scale, frame.top() + top / scale)
-                item.setScale(1 / scale)
-                item.setZValue(-1.5)
-                self.tiles[key] = item
+        document = self.pdfium_document()
+        if document is None:
+            return
+        for key in sorted(pending):
+            index, _, left, top = key
+            image = render_page_tile(document, index, scale * 96 / 72, required[key])
+            item = self.scene().addPixmap(QPixmap.fromImage(as_qimage(image)))
+            frame = self.frames[index]
+            item.setPos(frame.left() + left / scale, frame.top() + top / scale)
+            item.setScale(1 / scale)
+            item.setZValue(-1.5)
+            self.tiles[key] = item
 
     def activate(self, index):
         if index == self.active_index:
@@ -1304,19 +1361,26 @@ class ContinuousPageView(PageView):
         last = bisect_left(self.tops, visible.bottom())
         index = min(len(self.frames)-1, bisect_right(self.bottoms, visible.center().y()))
         shown = set(range(first, last)) | {index}
-        keep = set(range(max(0, first - 1), min(len(self.frames), last + 1)))
+        if self._large_document:
+            keep = set(shown)
+        else:
+            keep = set(range(max(0, first - 1), min(len(self.frames), last + 1)))
         keep.add(index)
         if self.active_index is not None:
             keep.add(self.active_index)
         try:
             for stale in self.rendered.keys() - keep:
                 self.scene().removeItem(self.rendered.pop(stale)[0])
-            self.render_items(sorted(keep, key=lambda page: (page not in shown, abs(page - index))), visible=shown)
-            self.render_visible_tiles(visible, shown)
-            self.refresh_search_marks(shown)
+            ordered = sorted(keep, key=lambda page: (page not in shown, abs(page - index)))
+            has_more = self.render_items(ordered, visible=shown, max_pages=1 if self._large_document else None)
+            if not has_more:
+                self.render_visible_tiles(visible, shown)
+                self.refresh_search_marks(shown)
             selection_visible = any(visible.intersects(mark.rect()) for mark in self.text_marks)
-            if not (self.start is not None or self.text_page or self.form_press or self.inline_editor or selection_visible):
+            if index in self.rendered and not (self.start is not None or self.text_page or self.form_press or self.inline_editor or selection_visible):
                 self.activate(index)
+            if has_more:
+                QTimer.singleShot(15, self.render_visible)
         except Exception as error:
             self.text_error.emit(str(error))
 
@@ -1339,19 +1403,23 @@ class ContinuousPageView(PageView):
         pending = visible & self.search_ranges.keys() - self.search_items.keys()
         if not pending:
             return
-        with pdfium_reader(self.source, password=self.password) as document:
-            for page in sorted(pending):
-                coordinates = self.rendered[page][1]
-                strokes = QPainterPath()
-                strokes.setFillRule(Qt.FillRule.WindingFill)
-                with document_text(document, page) as content:
-                    for start, count in self.search_ranges[page]:
-                        for rect in self.text_range_rects(content, coordinates, start, count):
-                            strokes.addRect(rect)
-                item = self.scene().addPath(strokes, QPen(Qt.PenStyle.NoPen), QColor(244, 171, 35, 125))
-                item.setAcceptedMouseButtons(Qt.MouseButton.NoButton)
-                item.setZValue(-1)
-                self.search_items[page] = [item]
+        document = self.pdfium_document()
+        if document is None:
+            return
+        for page in sorted(pending):
+            if page not in self.rendered:
+                continue
+            coordinates = self.rendered[page][1]
+            strokes = QPainterPath()
+            strokes.setFillRule(Qt.FillRule.WindingFill)
+            with document_text(document, page) as content:
+                for start, count in self.search_ranges[page]:
+                    for rect in self.text_range_rects(content, coordinates, start, count):
+                        strokes.addRect(rect)
+            item = self.scene().addPath(strokes, QPen(Qt.PenStyle.NoPen), QColor(244, 171, 35, 125))
+            item.setAcceptedMouseButtons(Qt.MouseButton.NoButton)
+            item.setZValue(-1)
+            self.search_items[page] = [item]
 
     def mousePressEvent(self, event):
         if self.source and event.button() == Qt.MouseButton.LeftButton and not self.space_pan and self.mode != "pan":

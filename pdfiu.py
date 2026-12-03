@@ -2683,16 +2683,19 @@ class PDFiu(QMainWindow):
             else:
                 pending.append(item)
         if pending:
+            batch = 1 if getattr(self.view, "_large_document", False) else 4
             try:
-                with pdfium_reader(self.path, password=self.document_password) as document:
-                    for item in pending[:4]:
-                        index = item.data(Qt.ItemDataRole.UserRole)
-                        image = render_page(document, index, width=52)
-                        item.setIcon(QIcon(QPixmap.fromImage(as_qimage(image))))
-                        self.thumbnail_cache[index] = item
+                document = self.view.pdfium_document()
+                if document is None:
+                    return
+                for item in pending[:batch]:
+                    index = item.data(Qt.ItemDataRole.UserRole)
+                    image = render_page(document, index, width=52)
+                    item.setIcon(QIcon(QPixmap.fromImage(as_qimage(image))))
+                    self.thumbnail_cache[index] = item
             except (OSError, ValueError, RuntimeError, IndexError):
                 return
-            if len(pending) > 4:
+            if len(pending) > batch:
                 self.schedule_thumbnails()
         for index in list(self.thumbnail_cache):
             if len(self.thumbnail_cache) <= max(48, len(visible)):
@@ -4528,6 +4531,7 @@ class PDFiu(QMainWindow):
         if self.protected_source and self.protected_source.resolve() == destination.resolve():
             self.error(tr("Elige otro nombre para conservar el PDF original."))
             return False
+        self.view.close_pdfium_document()
         try:
             if self.path.resolve() != destination.resolve():
                 with atomic_output(destination) as temporary:
@@ -4649,10 +4653,15 @@ class PDFiu(QMainWindow):
 
     def sheet_layout_dialog(self):
         batch = self.selected_documents() if self.batch_selection_count() else []
-        if not batch and (not self.editable() or self.redaction_boxes):
+        if not batch:
+            if not self.path or self.job is not None:
+                return
+            self.view.finish_inline()
             if self.redaction_boxes:
                 self.note(tr("Guarda la copia censurada o quita las marcas antes de colocar las páginas."))
-            return
+                return
+            if pdf_has_signatures(self.document_reader) and not self.confirm_unsigned_copy():
+                return
         dialog = QDialog(self)
         dialog.setWindowTitle(tr("Varias páginas por hoja · {0} PDF").format(len(batch)) if batch else tr("Varias páginas por hoja"))
         dialog.setMinimumWidth(380)
@@ -4724,10 +4733,11 @@ class PDFiu(QMainWindow):
             )
         else:
             source, output = self.path, self.scratch_path()
+            password = self.document_password
             name = tr("{0} - varias páginas por hoja.pdf").format(Path(self.name).stem)
             self.start_job(
                 tr("Colocando páginas en hojas…"),
-                lambda progress: pages_per_sheet(source, output, size, grid, progress),
+                lambda progress: pages_per_sheet(source, output, size, grid, progress, password=password, allow_signed=True),
                 lambda _: self.new_work_document(output, name=name, dirty=True),
                 progress_label=tr("Colocando página"),
             )
@@ -4919,18 +4929,23 @@ class PDFiu(QMainWindow):
             self.rewrite(order, min(self.current, len(order) - 1))
 
     def extract_page(self):
-        if not self.editable():
+        if self.job is not None or not self.path:
+            return
+        self.view.finish_inline()
+        if pdf_has_signatures(self.document_reader) and not self.confirm_unsigned_copy():
             return
         destination = self.save_as(tr("Extraer página"), tr("{0} - página {1}.pdf").format(Path(self.name).stem, self.current + 1), "pdf")
         if destination:
-            if self.path.resolve() == destination.resolve():
+            if any(path and path.resolve() == destination.resolve()
+                   for path in (self.path, self.saved_path, self.protected_source)):
                 self.error(tr("Elige un nombre distinto del PDF abierto."))
                 return
-            try:
-                edit_pages(self.path, destination, [self.current])
-                self.note(tr("Página extraída."))
-            except Exception as error:
-                self.error(error)
+            source, page_idx, password = self.path, self.current, self.document_password
+            self.start_job(
+                tr("Extrayendo página…"),
+                lambda _: edit_pages(source, destination, [page_idx], password=password, allow_signed=True),
+                lambda _: self.note(tr("Página extraída.")),
+            )
 
     def organize_pages_grid(self):
         if self.path is None or self.job is not None or not self.editable():
@@ -4941,13 +4956,18 @@ class PDFiu(QMainWindow):
         order, rotations = dialog.result_plan()
         if order == list(range(self.count)) and not rotations:
             return
-        try:
-            destination = self.scratch_path()
-            edit_pages(self.path, destination, order, rotations=rotations)
-            self.load(destination, name=self.name, dirty=True, page=0)
+        source, destination, name = self.path, self.scratch_path(), self.name
+        password = self.document_password
+
+        def done(_):
+            self.load(destination, name=name, dirty=True, page=0)
             self.note(tr("Páginas organizadas. Pulsa Ctrl+Z para deshacer."))
-        except Exception as error:
-            self.error(error)
+
+        self.start_job(
+            tr("Organizando páginas…"),
+            lambda _: edit_pages(source, destination, order, rotations=rotations, password=password),
+            done,
+        )
 
     def split_current_pdf(self):
         if self.path is None or self.job is not None:
@@ -4976,7 +4996,10 @@ class PDFiu(QMainWindow):
         )
 
     def extract_range(self):
-        if not self.editable():
+        if self.job is not None or not self.path:
+            return
+        self.view.finish_inline()
+        if pdf_has_signatures(self.document_reader) and not self.confirm_unsigned_copy():
             return
         dialog = QInputDialog(self)
         dialog.setWindowTitle(tr("Extraer páginas"))
@@ -4987,12 +5010,15 @@ class PDFiu(QMainWindow):
             return
         try:
             indices = page_range(dialog.textValue(), self.count)
-            source = self.path
+            source, password = self.path, self.document_password
             destination = self.output_copy(tr("Guardar páginas extraídas"), tr("páginas extraídas"))
             if destination:
                 quantity = tr("Se guardaron {0} páginas").format(len(indices)) if len(indices) > 1 else tr("Se guardó 1 página")
-                self.start_job(tr("Extrayendo páginas…"), lambda _: edit_pages(source, destination, list(indices)),
-                               lambda _: self.note(tr("{0} en {1}.").format(quantity, destination.name)))
+                self.start_job(
+                    tr("Extrayendo páginas…"),
+                    lambda _: edit_pages(source, destination, list(indices), password=password, allow_signed=True),
+                    lambda _: self.note(tr("{0} en {1}.").format(quantity, destination.name)),
+                )
         except Exception as error:
             self.error(error)
 
@@ -5032,6 +5058,7 @@ class PDFiu(QMainWindow):
             "grayscale": False if lossless else bool(settings.get("grayscale", False)),
             "strip_bloat": bool(settings.get("strip_bloat", True)),
             "clean_metadata": bool(settings.get("clean_metadata", False)),
+            "rasterize_mode": "none" if lossless else str(settings.get("rasterize_mode", "none")),
         }
 
     def show_compression_estimate(self, profile, settings, result):
@@ -5050,7 +5077,7 @@ class PDFiu(QMainWindow):
         change = dialog.addButton(tr("Cambiar perfil"), QMessageBox.ButtonRole.ActionRole)
         cancel = dialog.addButton(QMessageBox.StandardButton.Cancel)
         cancel.setText(tr("Cerrar"))
-        dialog.setDefaultButton(cancel)
+        dialog.setDefaultButton(compress)
         dialog.exec()
         if dialog.clickedButton() is compress:
             self.calculate_compression(profile, settings)
@@ -5058,15 +5085,20 @@ class PDFiu(QMainWindow):
             self.compress_pdf(settings)
 
     def calculate_compression(self, profile, settings):
-        if not self.editable():
+        if self.job is not None or not self.path:
+            return
+        self.view.finish_inline()
+        if pdf_has_signatures(self.document_reader) and not self.confirm_unsigned_copy():
             return
         source, temporary = self.path, self.scratch_path()
         options = self.compression_parameters(settings)
+        password = self.document_password
         def done(result):
             self.show_compression_result(temporary, profile, settings, result)
 
         self.start_job(tr("Comprimiendo PDF…"), lambda progress: compress_copy(
-            source, temporary, fast=False, allow_larger=True, progress=progress, **options,
+            source, temporary, fast=False, allow_larger=True, progress=progress, password=password,
+            allow_signed=True, **options,
         ), done, cancellable=True)
 
     def show_compression_result(self, temporary, profile, settings, result):
@@ -5076,20 +5108,30 @@ class PDFiu(QMainWindow):
         dialog.setWindowTitle(tr("Tamaño de la copia comprimida"))
         dialog.setText(f"{file_size_label(before)} → {file_size_label(after)} · {profile}")
         ratio = abs(difference) / before
+        suggest_raster = (
+            settings.get("rasterize_mode", "none") == "none"
+            and not settings.get("lossless", False)
+            and (difference <= 0 or (before >= 20_000_000 and ratio < 0.40) or images >= 500)
+        )
         if difference > 0:
             comparison = tr("Ahorro del {0:.1%}.").format(ratio)
         elif resized == 0:
             comparison = (tr("El perfil no produjo un archivo más pequeño. No se redujo ninguna imagen: quizá ya cumple el límite o usa un formato que PDFiu conserva."))
         else:
             comparison = (tr("Se redujeron algunas imágenes, pero el ahorro no compensó el tamaño del resto del PDF. PDFiu descartó la copia de prueba."))
-        dialog.setInformativeText(tr("{0}\nImágenes optimizadas en la prueba: {1} · Redimensionadas: {2}").format(comparison, images, resized))
+        info_text = tr("{0}\nImágenes optimizadas: {1} · Redimensionadas: {2}").format(comparison, images, resized)
+        if suggest_raster:
+            info_text += "\n\n" + tr("Si el PDF contiene planos vectoriales o cartografía CAD/GIS muy pesada, rasterizar las páginas pesadas como imagen suele reducir drásticamente el tamaño.")
+        dialog.setInformativeText(info_text)
         save = dialog.addButton(tr("Guardar copia…"), QMessageBox.ButtonRole.AcceptRole)
         preview = dialog.addButton(tr("Comparar al 100 %…"), QMessageBox.ButtonRole.ActionRole) if difference > 0 else None
+        raster_retry = dialog.addButton(tr("Rasterizar planos pesados"), QMessageBox.ButtonRole.ActionRole) if suggest_raster else None
         change = dialog.addButton(tr("Cambiar perfil"), QMessageBox.ButtonRole.ActionRole)
         cancel = dialog.addButton(QMessageBox.StandardButton.Cancel)
         cancel.setText(tr("Cancelar"))
         save.setEnabled(difference > 0)
-        dialog.setDefaultButton(save if difference > 0 else change)
+        dialog.setDefaultButton(save if difference > 0 else (raster_retry or change))
+        keep_temporary = False
         try:
             while True:
                 dialog.exec()
@@ -5104,17 +5146,41 @@ class PDFiu(QMainWindow):
                     break
                 destination = self.output_copy(tr("Guardar copia comprimida"), tr("comprimido"))
                 if destination:
-                    with atomic_output(destination) as output:
-                        copyfile(temporary, output)
-                    self.note(tr("Copia comprimida guardada · Ahorro del {0:.1%}.").format(ratio))
-                    return
+                    try:
+                        os.replace(temporary, destination)
+                        self.note(tr("Copia comprimida guardada · Ahorro del {0:.1%}.").format(ratio))
+                        return
+                    except OSError:
+                        keep_temporary = True
+                        def move_copy(_):
+                            try:
+                                with atomic_output(destination) as output:
+                                    copyfile(temporary, output)
+                            finally:
+                                temporary.unlink(missing_ok=True)
+                        self.start_job(
+                            tr("Guardando copia comprimida…"),
+                            move_copy,
+                            lambda _: self.note(tr("Copia comprimida guardada · Ahorro del {0:.1%}.").format(ratio)),
+                        )
+                        return
         finally:
-            temporary.unlink(missing_ok=True)
+            if not keep_temporary:
+                temporary.unlink(missing_ok=True)
+        if raster_retry is not None and choice is raster_retry:
+            retry_settings = dict(settings)
+            retry_settings["preset"] = "custom"
+            retry_settings["rasterize_mode"] = "heavy"
+            self.calculate_compression(tr("{0} · Planos rasterizados").format(profile), retry_settings)
+            return
         if choice is change:
             self.compress_pdf(settings)
 
     def protect_pdf(self):
-        if not self.editable():
+        if self.job is not None or not self.path:
+            return
+        self.view.finish_inline()
+        if pdf_has_signatures(self.document_reader) and not self.confirm_unsigned_copy():
             return
         mode = QLineEdit.EchoMode.Password
         password, accepted = QInputDialog.getText(self, tr("Proteger PDF"), tr("Contraseña de apertura"), mode)
@@ -5128,9 +5194,12 @@ class PDFiu(QMainWindow):
             return
         destination = self.output_copy(tr("Guardar copia protegida"), tr("protegido"))
         if destination:
-            source = self.path
-            self.start_job(tr("Protegiendo PDF…"), lambda _: protect_copy(source, destination, password),
-                           lambda _: self.note(tr("Copia protegida guardada en {0}.").format(destination.name)))
+            source, source_password = self.path, self.document_password
+            self.start_job(
+                tr("Protegiendo PDF…"),
+                lambda _: protect_copy(source, destination, password, source_password=source_password, allow_signed=True),
+                lambda _: self.note(tr("Copia protegida guardada en {0}.").format(destination.name)),
+            )
 
     def handle_rectangle(self, rect):
         if self.view.mode == "redact":
@@ -6644,6 +6713,7 @@ class PDFiu(QMainWindow):
             self.view.zoom_render.stop()
             self.view.scroll_render.stop()
             self.thumbnail_timer.stop()
+            self.view.close_pdfium_document()
             if self.update_job is not None:
                 self.update_job.quit()
                 self.update_job.wait(500)

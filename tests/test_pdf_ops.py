@@ -235,6 +235,77 @@ class PdfOpsTests(unittest.TestCase):
             image_cs = [ref.get_object().get("/ColorSpace") for ref in gray_xobjs.values() if ref.get_object().get("/Subtype") == "/Image"]
             self.assertIn("/DeviceGray", image_cs)
 
+    def test_compress_handles_token_limit_stream_fallback(self):
+        from io import BytesIO
+        from unittest.mock import patch
+        from PIL import Image
+        from pypdf import PageObject
+        from pypdf.errors import LimitReachedError
+        from reportlab.lib.utils import ImageReader
+        from reportlab.pdfgen.canvas import Canvas
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            src = root / "gis_heavy.pdf"
+            out = root / "gis_compressed.pdf"
+            img = Image.new("RGB", (900, 900))
+            px = img.load()
+            for y in range(900):
+                for x in range(900):
+                    px[x, y] = ((x * 3) % 256, (y * 5) % 256, ((x + y) * 7) % 256)
+            buf = BytesIO()
+            img.save(buf, format="PNG")
+            buf.seek(0)
+            c = Canvas(str(src), pagesize=(300, 300))
+            c.drawImage(ImageReader(buf), 20, 20, width=200, height=200)
+            c.save()
+
+            def boom(self_page):
+                raise LimitReachedError("Reached maximum number of tokens per stream.")
+
+            with patch.object(PageObject, "get_contents", boom):
+                before, after, optimized, resized = self.pdf_ops.compress_copy(src, out, quality=75, dpi=96, compact=True)
+            self.assertLess(after, before)
+            self.assertGreaterEqual(optimized, 1)
+            self.assertGreaterEqual(resized, 1)
+
+    def test_compress_rasterize_heavy_vector_pages(self):
+        from pypdf import PdfReader
+        from reportlab.pdfgen.canvas import Canvas
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            src = root / "vector_plan.pdf"
+            out = root / "rasterized.pdf"
+            c = Canvas(str(src), pagesize=(400, 400))
+            # Page 1: lightweight text page (should remain selectable text)
+            c.drawString(40, 350, "Memoria tecnica texto normal")
+            c.showPage()
+            # Page 2: dense irregular vector plan (heavy stream like CAD/GIS)
+            c.setLineWidth(0.4)
+            x, y = 20.0, 20.0
+            for k in range(6000):
+                nx = (x * 1.37 + k * 7.13) % 360.0 + 20.0
+                ny = (y * 1.71 + k * 3.91) % 360.0 + 20.0
+                c.line(x, y, nx, ny)
+                x, y = nx, ny
+            c.save()
+
+            before, after, optimized, resized = self.pdf_ops.compress_copy(
+                src, out, quality=70, dpi=72, compact=True,
+                rasterize_mode="heavy", heavy_threshold=5_000,
+            )
+            self.assertLess(after, before)
+            self.assertGreaterEqual(resized, 1)
+            reader = PdfReader(str(out))
+            self.assertEqual(len(reader.pages), 2)
+            # Page 1 stayed vector text
+            self.assertIn("Memoria tecnica", reader.pages[0].extract_text() or "")
+            # Page 2 was rasterized to a JPEG /Image XObject
+            xobjs = reader.pages[1]["/Resources"].get("/XObject", {})
+            self.assertIn("/Im0", xobjs)
+            self.assertEqual(xobjs["/Im0"].get_object().get("/Filter"), "/DCTDecode")
+
     def test_add_signature_stamp_png_and_pdf(self):
         from PIL import Image, ImageDraw
         from pypdf import PdfReader

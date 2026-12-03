@@ -1,5 +1,5 @@
 {
-  "version": "0.12.2",
+  "version": "1.0.0",
   "url": "https://github.com/mfcb89/pdfiu/releases",
-  "notes": "Firma visual desde PNG/JPG/WebP/PDF con borrado automático de fondo blanco, barra flotante (HUD) semitransparente de páginas y zoom, enlaces e índices destacados con píldora Página X, paleta Ctrl+K estilo Spotlight, animaciones fluidas en paneles y botones, tarjetas de documentos recientes y mejoras en compresión y controles."
+  "notes": "PDFiu 1.0.0: soporte fluido para PDFs gigantes (>1 GB) con handle persistente de PDFium, compresión avanzada con rasterización inteligente de planos vectoriales y mapas teselados (CAD/GIS), guardado instantáneo en copias comprimidas, flujos limpios al comprimir/extraer/proteger PDFs firmados sin alterar el documento abierto, firma visual, barra flotante HUD y paleta Ctrl+K."
 }

@@ -1413,6 +1413,32 @@ class CompressDialog(QDialog):
             self.preset_cards[key] = card
             layout.addWidget(card)
 
+        vector_card = QFrame(objectName="dialogCard")
+        vector_layout = QVBoxLayout(vector_card)
+        vector_layout.setContentsMargins(14, 11, 14, 11)
+        vector_layout.setSpacing(6)
+        vector_row = QHBoxLayout()
+        vector_row.setSpacing(10)
+        vector_title = QLabel(tr("Planos vectoriales (CAD/GIS)"))
+        vector_font = vector_title.font()
+        vector_font.setBold(True)
+        vector_title.setFont(vector_font)
+        self.rasterize_mode = QComboBox()
+        self.rasterize_mode.addItem(tr("Conservar vectores y texto"), "none")
+        self.rasterize_mode.addItem(tr("Rasterizar planos pesados (>1,5 MB)"), "heavy")
+        self.rasterize_mode.addItem(tr("Rasterizar todas las páginas"), "all")
+        self.rasterize_mode.setFixedHeight(30)
+        vector_row.addWidget(vector_title)
+        vector_row.addWidget(self.rasterize_mode, 1)
+        vector_hint = QLabel(
+            tr("Convierte páginas con gráficos vectoriales gigantes en imagen comprimida al DPI elegido para reducir mucho más el peso."),
+            objectName="muted",
+        )
+        vector_hint.setWordWrap(True)
+        vector_layout.addLayout(vector_row)
+        vector_layout.addWidget(vector_hint)
+        layout.addWidget(vector_card)
+
         self.advanced_toggle = QPushButton(tr("Opciones avanzadas"))
         self.advanced_toggle.setIcon(icon("chevron-right", 16))
         self.advanced_toggle.setIconSize(QSize(16, 16))
@@ -1473,6 +1499,7 @@ class CompressDialog(QDialog):
             control.toggled.connect(self.on_advanced_changed)
         self.quality.valueChanged.connect(self.on_advanced_changed)
         self.dpi.valueChanged.connect(self.on_advanced_changed)
+        self.rasterize_mode.currentIndexChanged.connect(self.on_advanced_changed)
 
         self.apply_preset_index(1)
         if isinstance(previous, dict):
@@ -1529,6 +1556,7 @@ class CompressDialog(QDialog):
             self.grayscale.setChecked(values["grayscale"])
             self.strip_bloat.setChecked(values["strip_bloat"])
             self.clean_metadata.setChecked(values["clean_metadata"])
+            self.rasterize_mode.setCurrentIndex(0)
             self._sync_enabled()
         finally:
             self._applying_preset = False
@@ -1536,7 +1564,7 @@ class CompressDialog(QDialog):
     def restore_settings(self, saved):
         preset = saved.get("preset", "recommended")
         keys = [item[0] for item in self.PRESETS]
-        if preset in keys:
+        if preset in keys and saved.get("rasterize_mode", "none") == "none":
             self.apply_preset_index(keys.index(preset))
             return
         self._applying_preset = True
@@ -1551,6 +1579,8 @@ class CompressDialog(QDialog):
             self.grayscale.setChecked(bool(saved.get("grayscale", False)))
             self.strip_bloat.setChecked(bool(saved.get("strip_bloat", True)))
             self.clean_metadata.setChecked(bool(saved.get("clean_metadata", False)))
+            mode_idx = self.rasterize_mode.findData(saved.get("rasterize_mode", "none"))
+            self.rasterize_mode.setCurrentIndex(mode_idx if mode_idx >= 0 else 0)
             self._sync_enabled()
         finally:
             self._applying_preset = False
@@ -1563,6 +1593,7 @@ class CompressDialog(QDialog):
         self.dpi.setEnabled(images_active and self.downsample.isChecked())
         self.compact.setEnabled(images_active)
         self.grayscale.setEnabled(images_active)
+        self.rasterize_mode.setEnabled(images_active)
 
     def on_advanced_changed(self, *_):
         if self._applying_preset:
@@ -1584,6 +1615,7 @@ class CompressDialog(QDialog):
             "grayscale": self.grayscale.isChecked(),
             "strip_bloat": self.strip_bloat.isChecked(),
             "clean_metadata": self.clean_metadata.isChecked(),
+            "rasterize_mode": self.rasterize_mode.currentData() or "none",
         }
 
     def profile_label(self):

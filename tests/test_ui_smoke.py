@@ -84,6 +84,10 @@ class UiSmokeTests(unittest.TestCase):
             self.assertEqual(dialog.current_settings()["preset"], "extreme")
             self.assertTrue(dialog.current_settings()["clean_metadata"])
             self.assertFalse(dialog.current_settings()["grayscale"])
+            self.assertEqual(dialog.current_settings()["rasterize_mode"], "none")
+            dialog.rasterize_mode.setCurrentIndex(1)
+            self.assertEqual(dialog.current_settings()["rasterize_mode"], "heavy")
+            self.assertEqual(dialog.current_settings()["preset"], "custom")
         finally:
             dialog.close()
 
@@ -161,8 +165,10 @@ class UiSmokeTests(unittest.TestCase):
                 self.assertTrue(window.dirty)
                 self.assertGreater(window.path.stat().st_size, before_size)
                 self.assertIsNone(window.view.mode)
+                window.view.close_pdfium_document()
         finally:
             window.dirty = False
+            window.view.close_pdfium_document()
             window.close()
 
     def test_macos_info_plist_registers_pdf_document_type(self):

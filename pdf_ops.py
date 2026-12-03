@@ -15,9 +15,9 @@ import unicodedata
 from zlib import compress as deflate, decompressobj, error as ZlibError
 
 import pypdfium2 as pdfium
-from pypdf import PdfReader, PdfWriter, Transformation, apply_configuration
+from pypdf import PageObject, PdfReader, PdfWriter, Transformation, apply_configuration
 from pypdf.annotations import Ellipse, Highlight, Line, Polygon, Rectangle, Text
-from pypdf.errors import PdfReadError
+from pypdf.errors import LimitReachedError, PdfReadError
 from pypdf.generic import ArrayObject, ContentStream, DecodedStreamObject, DictionaryObject, FloatObject, NameObject, NumberObject, RectangleObject, StreamObject, TextStringObject
 from reportlab.pdfbase.pdfmetrics import stringWidth
 from reportlab.pdfgen.canvas import Canvas
@@ -704,9 +704,10 @@ def merge(paths, destination, *, with_index=False, names=None, remove_signatures
     save_writer(writer, destination)
 
 
-def edit_pages(source, destination, order, rotate_index=None, *, rotations=None):
-    reader = reader_for(source)
-    check_editable(reader)
+def edit_pages(source, destination, order, rotate_index=None, *, rotations=None, password=None, allow_signed=False):
+    reader = reader_for(source, allow_empty_password=allow_signed, password=password)
+    if not allow_signed:
+        check_editable(reader)
     writer = PdfWriter()
     writer.append(reader, pages=order, import_outline=True)
     if rotate_index is not None:
@@ -748,9 +749,10 @@ def split_pdf(source, destination_dir, *, every=1, stem=None, password=None, pro
     return created
 
 
-def pages_per_sheet(source, destination, paper, grid, progress):
-    reader = reader_for(source)
-    check_editable(reader)
+def pages_per_sheet(source, destination, paper, grid, progress, *, password=None, allow_signed=False):
+    reader = reader_for(source, allow_empty_password=allow_signed, password=password)
+    if not allow_signed:
+        check_editable(reader)
     width, height = paper
     total = len(reader.pages)
     if grid is None:
@@ -816,7 +818,7 @@ def insert_pages(target, destination, position, sources, *, remove_signatures=Fa
     return inserted
 
 
-def pdf_image_usage(writer, *, on_image=None, page_indices=None):
+def pdf_image_usage(writer, *, on_image=None, page_indices=None, skip_pages=None):
     usages = {}
     masks = set()
     protected_images = set()
@@ -897,7 +899,59 @@ def pdf_image_usage(writer, *, on_image=None, page_indices=None):
                         continue
                     sub_resources = obj["/Resources"] if "/Resources" in obj else resources
                     sub_matrix = image_matrix(matrix, obj.get("/Matrix", (1, 0, 0, 1, 0, 0)))
-                    visit(ContentStream(obj, writer), sub_resources, sub_matrix, unit, ancestors | {id(obj)}, page_index)
+                    if len(getattr(obj, "_data", b"")) > 2_000_000:
+                        scan_xobjects_fallback(sub_resources, (hypot(sub_matrix[0], sub_matrix[1]) * unit / 72 or 12.0,
+                                                               hypot(sub_matrix[2], sub_matrix[3]) * unit / 72 or 12.0),
+                                               page_index, set())
+                        continue
+                    try:
+                        visit(ContentStream(obj, writer), sub_resources, sub_matrix, unit, ancestors | {id(obj)}, page_index)
+                    except (LimitReachedError, PdfReadError, ValueError, TypeError, KeyError, MemoryError):
+                        scan_xobjects_fallback(sub_resources, (hypot(sub_matrix[0], sub_matrix[1]) * unit / 72 or 12.0,
+                                                               hypot(sub_matrix[2], sub_matrix[3]) * unit / 72 or 12.0),
+                                               page_index, set())
+
+    def scan_xobjects_fallback(resources, fallback_dims, page_index, seen):
+        if resources is None:
+            return
+        if hasattr(resources, "get_object"):
+            resources = resources.get_object()
+        if not isinstance(resources, DictionaryObject) or id(resources) in seen or len(seen) >= 2000:
+            return
+        seen.add(id(resources))
+        xobjects = resources.get("/XObject")
+        if xobjects is None:
+            return
+        if hasattr(xobjects, "get_object"):
+            xobjects = xobjects.get_object()
+        if not isinstance(xobjects, DictionaryObject):
+            return
+        for reference in xobjects.values():
+            try:
+                obj = reference.get_object()
+            except Exception:
+                continue
+            if not isinstance(obj, StreamObject):
+                continue
+            kind = obj.get("/Subtype")
+            if kind == "/Image" and getattr(reference, "idnum", None) is not None:
+                key = reference.idnum
+                if page_index < 0:
+                    protected_images.add(key)
+                    continue
+                for name in ("/Mask", "/SMask"):
+                    mask = getattr(obj.get(name), "idnum", None)
+                    if mask is not None:
+                        masks.add(mask)
+                if key not in usages:
+                    usages[key] = (obj, [])
+                usages[key][1].append(fallback_dims)
+                if on_image:
+                    on_image(page_index, obj, fallback_dims)
+            elif kind == "/Form" and id(obj) not in seen:
+                seen.add(id(obj))
+                sub_res = obj.get("/Resources") or resources
+                scan_xobjects_fallback(sub_res, fallback_dims, page_index, seen)
 
     def protect_appearance(reference, resources, seen):
         obj = reference.get_object()
@@ -906,25 +960,44 @@ def pdf_image_usage(writer, *, on_image=None, page_indices=None):
         seen.add(id(obj))
         if isinstance(obj, StreamObject):
             sub_resources = obj["/Resources"] if "/Resources" in obj else resources
-            visit(ContentStream(obj, writer), sub_resources, (1, 0, 0, 1), 1, {id(obj)}, -1)
+            if len(getattr(obj, "_data", b"")) > 2_000_000:
+                scan_xobjects_fallback(sub_resources, (1.0, 1.0), -1, set())
+                return
+            try:
+                visit(ContentStream(obj, writer), sub_resources, (1, 0, 0, 1), 1, {id(obj)}, -1)
+            except (LimitReachedError, PdfReadError, ValueError, TypeError, KeyError, MemoryError):
+                scan_xobjects_fallback(sub_resources, (1.0, 1.0), -1, set())
         elif isinstance(obj, DictionaryObject):
             for value in obj.values():
                 protect_appearance(value, resources, seen)
 
     pages = enumerate(writer.pages) if page_indices is None else ((i, writer.pages[i]) for i in page_indices)
     for page_index, page in pages:
-        if page_indices is not None and sum(len(stream._data) for stream in page_content_parts(page)) > probe_limit:
+        if skip_pages and page_index in skip_pages:
+            continue
+        raw_stream_bytes = sum(len(stream._data) for stream in page_content_parts(page))
+        if page_indices is not None and raw_stream_bytes > probe_limit:
             continue
         resources = page.get("/Resources", DictionaryObject()).get_object()
+        unit = float(page.get("/UserUnit", 1))
+        page_dims = (
+            max(1.0, float(page.mediabox.width) * unit / 72),
+            max(1.0, float(page.mediabox.height) * unit / 72),
+        )
         for item in page.get("/Annots", ()):
             appearance = item.get_object().get("/AP")
             if appearance:
                 try:
                     protect_appearance(appearance, resources, set())
-                except (PdfReadError, ValueError, TypeError, KeyError):
+                except (LimitReachedError, PdfReadError, ValueError, TypeError, KeyError, MemoryError):
                     can_resize = False
-        visit(page.get_contents(), resources,
-              (1, 0, 0, 1), float(page.get("/UserUnit", 1)), set(), page_index)
+        if raw_stream_bytes > 2_000_000:
+            scan_xobjects_fallback(resources, page_dims, page_index, set())
+            continue
+        try:
+            visit(page.get_contents(), resources, (1, 0, 0, 1), unit, set(), page_index)
+        except (LimitReachedError, PdfReadError, ValueError, TypeError, KeyError, MemoryError):
+            scan_xobjects_fallback(resources, page_dims, page_index, set())
     return [value for key, value in usages.items() if key not in masks and key not in protected_images], can_resize
 
 
@@ -1096,7 +1169,7 @@ def recompress_raster(stream, sizes, quality, dpi, mode, compact, *, fast=False,
     from PIL import Image
 
     width, height = int(stream["/Width"]), int(stream["/Height"])
-    if min(width, height) < 1 or width * height > 50_000_000:
+    if min(width, height) < 1 or width * height > 120_000_000:
         return None
     cs_info = resolve_image_colorspace(stream)
     if cs_info is None:
@@ -1172,8 +1245,8 @@ def _resize_smask_stream(smask, target, *, fast=False):
     return True
 
 
-def optimize_images(writer, quality, dpi, compact, *, fast=False, grayscale=False, progress=None):
-    usages, can_resize = pdf_image_usage(writer)
+def optimize_images(writer, quality, dpi, compact, *, fast=False, grayscale=False, progress=None, skip_pages=None):
+    usages, can_resize = pdf_image_usage(writer, skip_pages=skip_pages)
     dpi = dpi if can_resize else None
     smask_refs = {}
     for stream, _ in usages:
@@ -1372,12 +1445,152 @@ def strip_pdf_bloat(writer, *, strip_bloat=True, clean_metadata=False):
                 info.clear()
 
 
+HEAVY_VECTOR_PAGE_BYTES = 1_500_000
+HEAVY_TILED_IMAGE_COUNT = 25
+MAX_RASTER_PAGE_PIXELS = 40_000_000
+MAX_RASTER_PAGE_SIDE = 8192
+
+
+def _page_heavy_stats(page):
+    """Return (vector_bytes, image_bytes, image_count) for a page."""
+    vector_bytes = sum(len(getattr(stream, "_data", b"")) for stream in page_content_parts(page))
+    image_bytes = 0
+    image_count = 0
+    seen = set()
+
+    def walk_resources(resources):
+        nonlocal vector_bytes, image_bytes, image_count
+        if resources is None:
+            return
+        if hasattr(resources, "get_object"):
+            resources = resources.get_object()
+        if not isinstance(resources, DictionaryObject) or id(resources) in seen or len(seen) >= 4000:
+            return
+        seen.add(id(resources))
+        xobjects = resources.get("/XObject")
+        if xobjects is None:
+            return
+        if hasattr(xobjects, "get_object"):
+            xobjects = xobjects.get_object()
+        if not isinstance(xobjects, DictionaryObject):
+            return
+        for ref in xobjects.values():
+            try:
+                obj = ref.get_object()
+            except Exception:
+                continue
+            if not isinstance(obj, StreamObject) or id(obj) in seen:
+                continue
+            subtype = obj.get("/Subtype")
+            if subtype == "/Form":
+                seen.add(id(obj))
+                vector_bytes += len(getattr(obj, "_data", b""))
+                if "/Resources" in obj:
+                    walk_resources(obj["/Resources"])
+            elif subtype == "/Image":
+                seen.add(id(obj))
+                image_bytes += len(getattr(obj, "_data", b""))
+                image_count += 1
+
+    walk_resources(page.get("/Resources"))
+    return vector_bytes, image_bytes, image_count
+
+
+def _is_heavy_plan_page(page, threshold=HEAVY_VECTOR_PAGE_BYTES):
+    vector_bytes, image_bytes, image_count = _page_heavy_stats(page)
+    if vector_bytes >= threshold:
+        return True
+    if image_count >= HEAVY_TILED_IMAGE_COUNT:
+        return True
+    if image_count >= 4 and (vector_bytes + image_bytes) >= threshold:
+        return True
+    return False
+
+
+def _rasterize_page_into_writer(writer, pdfium_doc, page_index, *, dpi, quality, grayscale):
+    """Render a heavy vector/CAD page via PDFium and append a single-JPEG page to writer."""
+    from PIL import Image
+
+    width_pt, height_pt = pdfium_doc.get_page_size(page_index)
+    width_pt = max(1.0, float(width_pt))
+    height_pt = max(1.0, float(height_pt))
+    target_dpi = max(72, int(dpi or 150))
+    scale = target_dpi / 72.0
+    est_w = max(1.0, width_pt * scale)
+    est_h = max(1.0, height_pt * scale)
+    if est_w * est_h > MAX_RASTER_PAGE_PIXELS:
+        scale *= sqrt(MAX_RASTER_PAGE_PIXELS / (est_w * est_h))
+        est_w, est_h = width_pt * scale, height_pt * scale
+    if max(est_w, est_h) > MAX_RASTER_PAGE_SIDE:
+        scale *= MAX_RASTER_PAGE_SIDE / max(est_w, est_h)
+
+    pdf_page = pdfium_doc[page_index]
+    try:
+        bitmap = pdf_page.render(scale=scale)
+        try:
+            image = bitmap.to_pil()
+        finally:
+            bitmap.close()
+    finally:
+        pdf_page.close()
+
+    if grayscale:
+        if image.mode in ("RGBA", "LA"):
+            bg = Image.new("RGB", image.size, (255, 255, 255))
+            bg.paste(image, mask=image.split()[-1])
+            image = bg.convert("L")
+        elif image.mode != "L":
+            image = image.convert("L")
+    else:
+        if image.mode in ("RGBA", "LA"):
+            bg = Image.new("RGB", image.size, (255, 255, 255))
+            bg.paste(image, mask=image.split()[-1])
+            image = bg
+        elif image.mode != "RGB":
+            image = image.convert("RGB")
+
+    buf = BytesIO()
+    jpeg_quality = max(50, min(95, int(quality or 82)))
+    image.save(buf, format="JPEG", quality=jpeg_quality, optimize=True, progressive=True)
+    jpeg_bytes = buf.getvalue()
+    px_w, px_h = image.size
+    image.close()
+
+    img_stream = StreamObject()
+    img_stream[NameObject("/Type")] = NameObject("/XObject")
+    img_stream[NameObject("/Subtype")] = NameObject("/Image")
+    img_stream[NameObject("/Width")] = NumberObject(px_w)
+    img_stream[NameObject("/Height")] = NumberObject(px_h)
+    img_stream[NameObject("/ColorSpace")] = NameObject("/DeviceGray" if grayscale else "/DeviceRGB")
+    img_stream[NameObject("/BitsPerComponent")] = NumberObject(8)
+    img_stream[NameObject("/Filter")] = NameObject("/DCTDecode")
+    img_stream._data = jpeg_bytes
+    img_ref = writer._add_object(img_stream)
+
+    content = DecodedStreamObject()
+    content.set_data(f"q {width_pt:.4f} 0 0 {height_pt:.4f} 0 0 cm /Im0 Do Q".encode("ascii"))
+    content_ref = writer._add_object(content)
+
+    page = PageObject.create_blank_page(width=width_pt, height=height_pt)
+    page[NameObject("/Resources")] = DictionaryObject({
+        NameObject("/XObject"): DictionaryObject({NameObject("/Im0"): img_ref}),
+    })
+    page[NameObject("/Contents")] = content_ref
+    writer.add_page(page)
+
+
 @contextmanager
 def compression_reader(source, *, allow_empty_password=False, password=None, read_only=False):
     with Path(source).open("rb") as handle:
         size = os.fstat(handle.fileno()).st_size
         # A stored stream cannot exceed the file itself. Bound memory use for very large files.
-        with apply_configuration(maximum_declared_stream_length=min(size, 256 * 1024 * 1024)):
+        cap = min(max(size, 75 * 1024 * 1024), 256 * 1024 * 1024)
+        with apply_configuration(
+            maximum_declared_stream_length=cap,
+            zlib_maximum_output_length=cap,
+            image_maximum_buffer_size=cap,
+            array_based_stream_maximum_output_length=cap,
+        ):
             reader = PdfReader(handle)
             if reader.is_encrypted:
                 supplied = password if password is not None else "" if allow_empty_password else None
@@ -1391,13 +1604,27 @@ def compression_reader(source, *, allow_empty_password=False, password=None, rea
 
 
 def estimate_compression(source, *, quality=None, dpi=None, compact=False, grayscale=False,
-                         clean_metadata=False, strip_bloat=True, password=None):
+                         clean_metadata=False, strip_bloat=True, rasterize_mode="none", password=None):
     with compression_reader(source, allow_empty_password=True, password=password, read_only=True) as (reader, before):
         total = len(reader.pages)
         count = min(total, 8)
         indices = [index * (total - 1) // (count - 1) for index in range(count)] if count > 1 else [0]
         scale = total / count
-        structure_gain = 0.55 * scale * sum(len(stream._data) for stream in page_streams(reader.pages[i] for i in indices))
+        if rasterize_mode in ("heavy", "all"):
+            heavy_gain = 0.0
+            for i in indices:
+                vec_b, img_b, img_c = _page_heavy_stats(reader.pages[i])
+                is_heavy = (
+                    rasterize_mode == "all"
+                    or vec_b >= HEAVY_VECTOR_PAGE_BYTES
+                    or img_c >= HEAVY_TILED_IMAGE_COUNT
+                    or (img_c >= 4 and (vec_b + img_b) >= HEAVY_VECTOR_PAGE_BYTES)
+                )
+                if is_heavy:
+                    heavy_gain += max(0.0, (vec_b + img_b) * 0.72)
+            structure_gain = scale * heavy_gain
+        else:
+            structure_gain = 0.08 * scale * sum(len(stream._data) for stream in page_streams(reader.pages[i] for i in indices))
         bloat_gain = 0
         if strip_bloat:
             for key in ("/PieceInfo", "/SpiderInfo"):
@@ -1409,27 +1636,66 @@ def estimate_compression(source, *, quality=None, dpi=None, compact=False, grays
             )
         if clean_metadata and "/Metadata" in reader.root_object:
             bloat_gain += _stream_payload_size(reader.root_object["/Metadata"])
-        image_gain = estimate_image_reduction(reader, indices, quality, dpi, compact, grayscale=grayscale) if quality is not None else 0
+        image_gain = (
+            0 if rasterize_mode == "all"
+            else (estimate_image_reduction(reader, indices, quality, dpi, compact, grayscale=grayscale) if quality is not None else 0)
+        )
+        if rasterize_mode == "heavy":
+            # Avoid double-counting images on pages already accounted for in heavy_gain.
+            image_gain = round(image_gain * 0.35)
         gain = round(structure_gain + bloat_gain + image_gain)
         minimum = min(before, 1024 + 96 * total)
         return before, max(minimum, before - gain), count, total
 
 
 def compress_copy(source, destination, *, quality=None, dpi=None, compact=False, fast=False,
-                  allow_larger=False, progress=None, grayscale=False, clean_metadata=False, strip_bloat=True):
+                  allow_larger=False, progress=None, grayscale=False, clean_metadata=False, strip_bloat=True,
+                  rasterize_mode="none", heavy_threshold=HEAVY_VECTOR_PAGE_BYTES, password=None,
+                  allow_signed=False):
     destination = Path(destination)
     if Path(source).resolve() == destination.resolve():
         raise ValueError(tr("Guarda la compresión en un archivo distinto para conservar el original."))
-    with compression_reader(source) as (reader, before):
+    with compression_reader(source, allow_empty_password=allow_signed, password=password, read_only=allow_signed) as (reader, before):
         return write_compressed_copy(
             reader, before, destination, quality, dpi, compact, fast, allow_larger, progress,
             grayscale=grayscale, clean_metadata=clean_metadata, strip_bloat=strip_bloat,
+            source=source, rasterize_mode=rasterize_mode, heavy_threshold=heavy_threshold, password=password,
         )
 
 
 def write_compressed_copy(reader, before, destination, quality, dpi, compact, fast, allow_larger, progress=None,
-                          *, grayscale=False, clean_metadata=False, strip_bloat=True):
-    writer = PdfWriter(clone_from=reader)
+                          *, grayscale=False, clean_metadata=False, strip_bloat=True,
+                          source=None, rasterize_mode="none", heavy_threshold=HEAVY_VECTOR_PAGE_BYTES, password=None):
+    raster_pages = set()
+    if source is not None and rasterize_mode in ("heavy", "all"):
+        if rasterize_mode == "all":
+            raster_pages = set(range(len(reader.pages)))
+        else:
+            for idx, page in enumerate(reader.pages):
+                if _is_heavy_plan_page(page, threshold=heavy_threshold):
+                    raster_pages.add(idx)
+
+    if raster_pages:
+        writer = PdfWriter()
+        total_pages = len(reader.pages)
+        with pdfium_reader(source, password=password) as pdfium_doc:
+            for idx in range(total_pages):
+                if progress:
+                    progress(idx, total_pages * 2)
+                if idx in raster_pages:
+                    _rasterize_page_into_writer(
+                        writer, pdfium_doc, idx,
+                        dpi=dpi or 150, quality=quality or 82, grayscale=grayscale,
+                    )
+                else:
+                    writer.add_page(reader.pages[idx])
+        if not clean_metadata and reader.metadata:
+            info = {k: str(v) for k, v in reader.metadata.items() if isinstance(k, str) and v is not None}
+            if info:
+                writer.add_metadata(info)
+    else:
+        writer = PdfWriter(clone_from=reader)
+
     strip_pdf_bloat(writer, strip_bloat=strip_bloat, clean_metadata=clean_metadata)
     image_count = 0
     object_count = len(writer._objects)
@@ -1441,15 +1707,21 @@ def write_compressed_copy(reader, before, destination, quality, dpi, compact, fa
 
     image_progress = report_images if progress else None
     optimized, resized = (
-        optimize_images(writer, quality, dpi, compact, fast=fast, grayscale=grayscale, progress=image_progress)
-        if quality is not None else (set(), 0)
+        optimize_images(
+            writer, quality, dpi, compact, fast=fast, grayscale=grayscale,
+            progress=image_progress, skip_pages=raster_pages or None,
+        )
+        if quality is not None and len(raster_pages) < len(writer.pages) else (set(), 0)
     )
-    flate_level = 6 if fast else 9
+    large_file = before > 100_000_000
+    flate_level = 6 if (fast or large_file) else 9
     for index, stream in enumerate(writer._objects):
         if progress and index % 32 == 0:
             progress(image_count + index, image_count + object_count)
         if (not isinstance(stream, StreamObject) or id(stream) in optimized or "/F" in stream
                 or stream.get("/Type") in ("/Metadata", "/XRef", "/ObjStm") or len(stream._data) <= 30):
+            continue
+        if large_file and len(stream._data) > 8_000_000:
             continue
         if single_flate(stream):
             packed = improve_flate(stream._data, level=flate_level)
@@ -1467,7 +1739,7 @@ def write_compressed_copy(reader, before, destination, quality, dpi, compact, fa
             encoded.indirect_reference = reference
             writer._objects[index] = encoded
     # pypdf hashes the decoded streams during this pass, even when only removing orphans.
-    if before <= 150_000_000:
+    if before <= 150_000_000 and not raster_pages:
         # Separate optional-content groups can have identical dictionaries and still be distinct layers.
         writer.compress_identical_objects(remove_identicals="/OCProperties" not in writer.root_object, remove_orphans=True)
     if progress:
@@ -1478,17 +1750,18 @@ def write_compressed_copy(reader, before, destination, quality, dpi, compact, fa
         after = temporary.stat().st_size
         if after >= before:
             if allow_larger:
-                return before, before, len(optimized), resized
+                return before, before, len(optimized) + len(raster_pages), resized + len(raster_pages)
             raise ValueError(tr("Este perfil no reduce el tamaño del PDF original."))
         if len(reader_for(temporary).pages) != len(reader.pages):
             raise ValueError(tr("No se pudo conservar el número de páginas."))
         temporary.replace(destination)
-    return before, after, len(optimized), resized
+    return before, after, len(optimized) + len(raster_pages), resized + len(raster_pages)
 
 
-def protect_copy(source, destination, password):
-    reader = reader_for(source)
-    check_editable(reader)
+def protect_copy(source, destination, password, *, source_password=None, allow_signed=False):
+    reader = reader_for(source, allow_empty_password=allow_signed, password=source_password)
+    if not allow_signed:
+        check_editable(reader)
     writer = PdfWriter(clone_from=reader)
     writer.encrypt(password, algorithm="AES-256")
     with atomic_output(destination) as temporary:
