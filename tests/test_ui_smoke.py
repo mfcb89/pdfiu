@@ -299,8 +299,10 @@ class UiSmokeTests(unittest.TestCase):
                 window.select_all_text()
                 self.assertIn("Primera linea", window.view.copied_text)
                 self.assertIn("Segunda linea diferente", window.view.copied_text)
+                window.view.close_pdfium_document()
         finally:
             window.dirty = False
+            window.view.close_pdfium_document()
             window.close()
 
     def test_shortcuts_dialog_builds_and_filters(self):
