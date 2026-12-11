@@ -6437,13 +6437,17 @@ class PDFiu(QMainWindow):
         try:
             if not self.prepare_form():
                 return
-            fields = {field.name: field for field in form_fields(reader_for(self.path), self.current)}
+            fields = {}
+            for field in form_fields(reader_for(self.path, password=self.document_password), self.current):
+                if field.kind == "/Btn" and field.flags & (1 << 16):
+                    continue
+                fields.setdefault(field.name, field)
             if not fields:
                 self.note(tr("Esta página no tiene campos AcroForm editables."))
                 return
             name, accepted = QInputDialog.getItem(self, tr("Formulario"), tr("Campo de esta página"), list(fields), 0, False)
             if accepted:
-                self.apply_form_field(fields[name])
+                self.apply_form_field(fields[name], from_list=True)
         except Exception as error:
             self.error(error)
 
@@ -6487,7 +6491,9 @@ class PDFiu(QMainWindow):
     def prepare_form(self):
         if not self.editable():
             return False
-        if not has_xfa(reader_for(self.path)):
+        if self.form_kind == "acro":
+            return True
+        if not has_xfa(reader_for(self.path, password=self.document_password)):
             return True
         if self.form_kind == "xfa":
             self.note(tr("Este PDF usa XFA y no tiene campos AcroForm que PDFiu pueda editar."))
@@ -6505,47 +6511,124 @@ class PDFiu(QMainWindow):
     def edit_form_field(self, point):
         x, y = self.coordinates.at(point.x(), point.y())
         try:
-            field = next((item for item in self.current_fields
-                          if min(item.box[0], item.box[2]) <= x <= max(item.box[0], item.box[2])
-                          and min(item.box[1], item.box[3]) <= y <= max(item.box[1], item.box[3])), None)
-            if field is None:
+            matches = [item for item in self.current_fields
+                       if min(item.box[0], item.box[2]) <= x <= max(item.box[0], item.box[2])
+                       and min(item.box[1], item.box[3]) <= y <= max(item.box[1], item.box[3])]
+            if not matches:
                 return
+            field = min(matches, key=lambda item: abs(item.box[2] - item.box[0]) * abs(item.box[3] - item.box[1]))
             self.apply_form_field(field)
         except Exception as error:
             self.error(error)
 
-    def apply_form_field(self, field):
+    def apply_form_field(self, field, *, from_list=False):
         manual = self.view.mode == "form"
+        if field.kind == "/Btn" and field.flags & (1 << 16):
+            self.reset_form_target(field, manual)
+            return
         if field.kind == "/Ch" and field.flags & (1 << 21):
             value, accepted = self.form_multiple_values(field)
             if accepted:
                 self.save_field_value(field, value, manual)
-        elif field.kind == "/Btn" and not field.flags & (1 << 15) and len(field.options) == 2:
-            values = {value for _, value in field.options}
-            if "/Off" in values:
-                value = next(iter(values - {"/Off"})) if field.value in ("", "/Off") else "/Off"
-                self.save_field_value(field, value, manual)
-            else:
+        elif field.kind == "/Btn":
+            if from_list and len([v for _, v in field.options if v != "/Off"]) > 1:
                 self.view.edit_inline(field, self.coordinates, lambda value: self.save_field_value(field, value, manual))
+                return
+            is_radio = bool(field.flags & (1 << 15))
+            no_toggle_to_off = bool(field.flags & (1 << 14))
+            target_on = field.on_state or next((v for _, v in field.options if v != "/Off"), "/Yes")
+            if is_radio:
+                if field.checked:
+                    if no_toggle_to_off:
+                        return
+                    value = "/Off"
+                else:
+                    value = target_on
+            else:
+                value = "/Off" if field.checked else target_on
+            self.save_field_value(field, value, manual)
         else:
-            self.view.edit_inline(field, self.coordinates, lambda value: self.save_field_value(field, value, manual))
-            self.note(tr("Escribe en el campo. Enter guarda el cambio y Esc lo cancela.")
-                      if not field.flags & (1 << 12) else
-                      tr("Escribe en el campo. Ctrl+Enter guarda el cambio y Esc lo cancela."))
+            self.view.edit_inline(
+                field, self.coordinates,
+                lambda value: self.save_field_value(field, value, manual),
+                on_tab=lambda delta: self.advance_form_field(field, delta),
+            )
+            if field.kind == "/Tx":
+                self.note(tr("Escribe en el campo. Enter guarda el cambio y Esc lo cancela.")
+                          if not field.flags & (1 << 12) else
+                          tr("Escribe en el campo. Ctrl+Enter guarda el cambio y Esc lo cancela."))
+
+    def advance_form_field(self, previous_field, delta):
+        navigable = [item for item in self.current_fields
+                     if item.kind == "/Tx" or (item.kind == "/Ch" and not item.flags & (1 << 21))]
+        if len(navigable) < 2:
+            return
+        navigable.sort(key=lambda item: (-round(max(item.box[1], item.box[3]), 1), round(min(item.box[0], item.box[2]), 1)))
+        index = next((i for i, item in enumerate(navigable)
+                      if item.name == previous_field.name and item.box == previous_field.box), -1)
+        if index < 0:
+            index = next((i for i, item in enumerate(navigable) if item.name == previous_field.name), -1)
+        if index < 0:
+            return
+        target = navigable[(index + delta) % len(navigable)]
+        self.apply_form_field(target)
+
+    def reload_form_page(self, destination, *, manual=False):
+        """Fast in-place refresh after editing a form field without rebuilding the whole view."""
+        destination = Path(destination)
+        reader = reader_for(destination, allow_empty_password=True, password=self.document_password)
+        previous = self.path
+        if self.work_key is not None and previous and previous != destination:
+            history = self.undo_versions.setdefault(self.work_key, [])
+            history.append(self.history_snapshot())
+            obsolete = self.redo_versions.pop(self.work_key, [])
+            if len(history) > 20:
+                obsolete.append(history.pop(0))
+            for state in obsolete:
+                if state.path.parent == self.scratch:
+                    state.path.unlink(missing_ok=True)
+        self.path = destination
+        self.document_reader = reader
+        self.dirty = True
+        self.thumbnail_cache.pop(self.current, None)
+        coords = self.view.refresh_page_source(destination, self.current, password=self.document_password)
+        if coords is not None:
+            self.coordinates = coords
+        self.current_fields = form_fields(reader, self.current, visible_only=True)
+        self.refresh_field_tint()
+        if manual and self.view.mode != "form":
+            self.start_form()
+        self.update_labels()
+        self.enable_controls()
+
+    def reset_form_target(self, field, manual):
+        try:
+            if not self.prepare_form():
+                return
+            destination = self.scratch_path()
+            clear_form(self.path, destination, field_names=field.reset_fields, exclude=field.reset_exclude)
+            self.reload_form_page(destination, manual=manual)
+            self.note(tr("Formulario vaciado."))
+        except Exception as error:
+            self.error(error)
 
     def save_field_value(self, field, value, manual):
         try:
             if not self.prepare_form():
                 return
-            field = next((current for current in self.current_fields if current.name == field.name), None)
-            if field is None:
+            resolved = next(
+                (current for current in self.current_fields
+                 if current.name == field.name and current.widget_index == field.widget_index),
+                None,
+            )
+            if resolved is None:
+                resolved = next((current for current in self.current_fields if current.name == field.name), None)
+            if resolved is None:
                 self.note(tr("No se encontró ese campo en la copia editable."))
                 return
             destination = self.scratch_path()
-            fill_form(self.path, destination, field, value)
-            self.load(destination, name=self.name, dirty=True, page=self.current)
-            if manual:
-                self.start_form()
+            fill_form(self.path, destination, resolved, value, widget_index=resolved.widget_index)
+            self.reload_form_page(destination, manual=manual)
             self.note(tr("Campo actualizado. Guarda el PDF para conservar el cambio."))
         except Exception as error:
             self.error(error)

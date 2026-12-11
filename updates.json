@@ -1,5 +1,5 @@
 {
-  "version": "1.0.0",
+  "version": "1.0.1",
   "url": "https://github.com/mfcb89/pdfiu/releases",
-  "notes": "PDFiu 1.0.0: soporte fluido para PDFs gigantes (>1 GB) con handle persistente de PDFium, compresión avanzada con rasterización inteligente de planos vectoriales y mapas teselados (CAD/GIS), guardado instantáneo en copias comprimidas, flujos limpios al comprimir/extraer/proteger PDFs firmados sin alterar el documento abierto, firma visual, barra flotante HUD y paleta Ctrl+K."
+  "notes": "PDFiu 1.0.1: corrección completa de formularios AcroForm (clic directo en botones de radio y grupos SÍ/NO sin ventanas desplegables, guardado correcto de estados y renderizado inmediato, soporte para botones ResetForm/BORRAR, navegación con Tab y corrección de cierres inesperados al editar campos)."
 }

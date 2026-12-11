@@ -8,7 +8,7 @@ from pathlib import Path
 import json
 import time
 
-from PySide6.QtCore import QEvent, QMimeData, QPoint, QPointF, QRectF, QSize, Qt, QThread, QTimer, Signal
+from PySide6.QtCore import QEvent, QMimeData, QPoint, QPointF, QRect, QRectF, QSize, Qt, QThread, QTimer, Signal
 from PySide6.QtGui import QColor, QDrag, QImage, QKeySequence, QPainterPath, QPen, QPixmap, QTransform
 from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QComboBox, QFrame, QGraphicsDropShadowEffect, QGraphicsScene, QGraphicsView,
@@ -278,11 +278,18 @@ class PageView(QGraphicsView):
                 self.zoom_changed.emit(self.percent())
             else:
                 self.zoom_changed.emit(self.percent())
+            self._position_inline_editor()
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
         if self.fit:
             self.apply_fit()
+        else:
+            self._position_inline_editor()
+
+    def scrollContentsBy(self, dx, dy):
+        super().scrollContentsBy(dx, dy)
+        self._position_inline_editor()
 
     def percent(self):
         return round(self.transform().m11() * 100 / self.actual_scale())
@@ -299,6 +306,7 @@ class PageView(QGraphicsView):
     def set_zoom(self, scale):
         self.scale(scale / self.transform().m11(), scale / self.transform().m11())
         self.update_zoom_interpolation()
+        self._position_inline_editor()
         self.zoom_changed.emit(self.percent())
 
     def update_zoom_interpolation(self):
@@ -658,7 +666,7 @@ class PageView(QGraphicsView):
             self.pan_anchor = None
             self.update_mode_cursor()
 
-    def edit_inline(self, field, coordinates, on_save):
+    def edit_inline(self, field, coordinates, on_save, *, on_tab=None):
         self.finish_inline()
         x1, y1, x2, y2 = field.box
         rect = QRectF(QPointF(*coordinates.device(x1, y1)),
@@ -685,7 +693,8 @@ class PageView(QGraphicsView):
                     return editor.currentText()
                 return editor.currentData()
 
-        self.mount_editor(editor, rect, field.name, str(field.value), value, on_save, multiline=multiline)
+        self.mount_editor(editor, rect, field.name, str(field.value), value, on_save,
+                          multiline=multiline, on_tab=on_tab)
 
     def edit_existing_text(self, block, coordinates, on_save):
         self.finish_inline()
@@ -698,58 +707,119 @@ class PageView(QGraphicsView):
         self.mount_editor(editor, rect, tr("Texto existente"), block.value, editor.text, on_save)
         editor.selectAll()
 
-    def mount_editor(self, editor, rect, label, initial, value, on_save, *, multiline=False):
-        font_size = max(12, min(30, round(rect.height() * (0.20 if multiline else 0.63))))
-        editor.setStyleSheet(f"background:#fff; color:#162737; border:1px solid #2874cc; padding:0 3px; font-size:{font_size}px;")
-        editor.setAccessibleName(label)
-        proxy = self.scene().addWidget(editor)
-        proxy.setGeometry(rect.adjusted(0, 0, max(0, 32 - rect.width()), max(0, 17 - rect.height())))
-        proxy.setZValue(10)
-        self.inline_editor = (proxy, editor, value, initial, on_save)
-        editor.installEventFilter(self)
-        if isinstance(editor, QLineEdit):
-            editor.editingFinished.connect(self.finish_inline)
-        elif isinstance(editor, QComboBox):
-            editor.activated.connect(lambda _: self.finish_inline())
-            if editor.isEditable():
-                editor.lineEdit().installEventFilter(self)
-                editor.lineEdit().returnPressed.connect(self.finish_inline)
-        self.ensureVisible(proxy, 16, 16)
-        editor.setFocus()
-        if isinstance(editor, QComboBox):
-            editor.showPopup()
+    def _inline_contains_scene_point(self, point):
+        if self.inline_editor is None:
+            return False
+        editor = self.inline_editor[1]
+        try:
+            return editor.geometry().contains(self.mapFromScene(point))
+        except RuntimeError:
+            return False
 
-    def finish_inline(self, *, commit=True):
+    def _position_inline_editor(self):
         if self.inline_editor is None:
             return
-        proxy, editor, get_value, initial, on_save = self.inline_editor
+        scene_rect, editor, _, _, _, multiline, _ = self.inline_editor
+        try:
+            top_left = self.mapFromScene(scene_rect.topLeft())
+            bottom_right = self.mapFromScene(scene_rect.bottomRight())
+            view_rect = QRect(top_left, bottom_right).normalized()
+            min_w = 64 if isinstance(editor, QComboBox) else 36
+            min_h = 24 if isinstance(editor, QComboBox) else 20
+            view_rect.setWidth(max(min_w, view_rect.width()))
+            view_rect.setHeight(max(min_h, view_rect.height()))
+            editor.setGeometry(view_rect)
+            basis = min(view_rect.height(), 64) if multiline else view_rect.height()
+            font_size = max(10, min(26, round(basis * (0.28 if multiline else 0.58))))
+            editor.setStyleSheet(
+                f"background:#fff; color:#162737; border:1px solid #2874cc; padding:0 3px; font-size:{font_size}px;"
+            )
+        except RuntimeError:
+            pass
+
+    def _schedule_finish_inline(self, *, commit=True, tab_delta=0):
+        if self.inline_editor is None:
+            return
+        expected = self.inline_editor[1]
+        QTimer.singleShot(0, self, lambda: self._finish_if_current(expected, commit=commit, tab_delta=tab_delta))
+
+    def _finish_if_current(self, expected_editor, *, commit=True, tab_delta=0):
+        if self.inline_editor is not None and self.inline_editor[1] is expected_editor:
+            self.finish_inline(commit=commit, tab_delta=tab_delta)
+
+    def mount_editor(self, editor, rect, label, initial, value, on_save, *, multiline=False, on_tab=None):
+        self.ensureVisible(rect, 16, 16)
+        editor.setParent(self.viewport())
+        editor.setAccessibleName(label)
+        self.inline_editor = (rect, editor, value, initial, on_save, multiline, on_tab)
+        self._position_inline_editor()
+        editor.installEventFilter(self)
+        if isinstance(editor, QLineEdit):
+            editor.returnPressed.connect(lambda: self._schedule_finish_inline(commit=True))
+            editor.editingFinished.connect(lambda: self._schedule_finish_inline(commit=True))
+        elif isinstance(editor, QComboBox):
+            editor.activated.connect(lambda _: self._schedule_finish_inline(commit=True))
+            if editor.isEditable() and editor.lineEdit():
+                editor.lineEdit().installEventFilter(self)
+                editor.lineEdit().returnPressed.connect(lambda: self._schedule_finish_inline(commit=True))
+        editor.show()
+        editor.raise_()
+        editor.setFocus(Qt.FocusReason.MouseFocusReason)
+        if isinstance(editor, QComboBox):
+            QTimer.singleShot(0, editor, editor.showPopup)
+
+    def finish_inline(self, *, commit=True, tab_delta=0):
+        if self.inline_editor is None:
+            return
+        _, editor, get_value, initial, on_save, _, on_tab = self.inline_editor
         self.inline_editor = None
-        value = get_value()
-        proxy.setWidget(None)
-        self.scene().removeItem(proxy)
-        editor.deleteLater()
-        proxy.deleteLater()
+        try:
+            editor.removeEventFilter(self)
+            if isinstance(editor, QComboBox) and editor.isEditable() and editor.lineEdit():
+                editor.lineEdit().removeEventFilter(self)
+        except RuntimeError:
+            pass
+        try:
+            value = get_value()
+        except RuntimeError:
+            value = None
+        try:
+            if isinstance(editor, QComboBox):
+                editor.hidePopup()
+            editor.hide()
+            editor.deleteLater()
+        except RuntimeError:
+            pass
         if commit and value is not None and value != initial:
             on_save(value)
+        if tab_delta and on_tab is not None:
+            on_tab(tab_delta)
 
     def eventFilter(self, watched, event):
         editing = self.inline_editor
         if editing and (watched is editing[1] or watched.parent() is editing[1]):
             if event.type() in (QEvent.Type.ShortcutOverride, QEvent.Type.KeyPress):
-                cancel = event.key() == Qt.Key.Key_Escape
-                accept = (event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter)
-                          and event.modifiers() & Qt.KeyboardModifier.ControlModifier)
-                if event.type() == QEvent.Type.ShortcutOverride and (cancel or accept):
+                key = event.key()
+                mods = event.modifiers()
+                cancel = key == Qt.Key.Key_Escape
+                accept = (key in (Qt.Key.Key_Return, Qt.Key.Key_Enter)
+                          and bool(mods & Qt.KeyboardModifier.ControlModifier))
+                tab_move = (key in (Qt.Key.Key_Tab, Qt.Key.Key_Backtab) and editing[6] is not None)
+                if event.type() == QEvent.Type.ShortcutOverride and (cancel or accept or tab_move):
                     event.accept()
                     return True
                 if cancel:
-                    self.finish_inline(commit=False)
+                    self._schedule_finish_inline(commit=False)
                     return True
                 if accept:
-                    self.finish_inline()
+                    self._schedule_finish_inline(commit=True)
+                    return True
+                if tab_move:
+                    delta = -1 if (key == Qt.Key.Key_Backtab or bool(mods & Qt.KeyboardModifier.ShiftModifier)) else 1
+                    self._schedule_finish_inline(commit=True, tab_delta=delta)
                     return True
             if event.type() == QEvent.Type.FocusOut and isinstance(editing[1], QPlainTextEdit):
-                self.finish_inline()
+                self._schedule_finish_inline(commit=True)
         return super().eventFilter(watched, event)
 
     def show_fields(self, coordinates, fields, *, tint):
@@ -806,8 +876,7 @@ class PageView(QGraphicsView):
             super().mousePressEvent(event)
             return
         if self.inline_editor:
-            proxy = self.inline_editor[0]
-            if proxy.sceneBoundingRect().contains(self.mapToScene(event.position().toPoint())):
+            if self._inline_contains_scene_point(self.mapToScene(event.position().toPoint())):
                 super().mousePressEvent(event)
                 return
             self.finish_inline()
@@ -853,9 +922,7 @@ class PageView(QGraphicsView):
         if (not self.mode and not self.space_pan and self.text_source and
                 event.button() == Qt.MouseButton.LeftButton and
                 self.page_rect.contains(self.mapToScene(event.position().toPoint()))):
-            if self.inline_editor and self.inline_editor[0].sceneBoundingRect().contains(
-                self.mapToScene(event.position().toPoint())
-            ):
+            if self._inline_contains_scene_point(self.mapToScene(event.position().toPoint())):
                 super().mouseDoubleClickEvent(event)
                 return
             point = self.page_point(event)
@@ -991,9 +1058,7 @@ class PageView(QGraphicsView):
             self.update_mode_cursor()
             event.accept()
             return
-        if self.inline_editor and self.inline_editor[0].sceneBoundingRect().contains(
-            self.mapToScene(event.position().toPoint())
-        ):
+        if self._inline_contains_scene_point(self.mapToScene(event.position().toPoint())):
             super().mouseReleaseEvent(event)
             return
         if self.form_press is not None and event.button() == Qt.MouseButton.LeftButton:
@@ -1353,6 +1418,25 @@ class ContinuousPageView(PageView):
         self.text_source = self.source, index, coords
         self.active_page_changed.emit(index, coords)
 
+    def refresh_page_source(self, path, index, *, password=None):
+        """Swap the underlying PDF and re-render only the edited page in place."""
+        self.close_pdfium_document()
+        self.source = path
+        self.password = password
+        for key in [k for k in self.tiles if k[0] == index]:
+            self.scene().removeItem(self.tiles.pop(key))
+        if index in self.rendered:
+            item, coords, _ = self.rendered[index]
+            self.rendered[index] = (item, coords, 0)
+        self.render_items((index,))
+        if index in self.rendered:
+            self.image_item, coords, self.rendered_width = self.rendered[index]
+            self.text_source = self.source, index, coords
+            if self.tiles:
+                self.render_visible()
+            return coords
+        return None
+
     def render_visible(self):
         if not self.source or self.positioning or not self.isEnabled():
             return
@@ -1424,7 +1508,7 @@ class ContinuousPageView(PageView):
     def mousePressEvent(self, event):
         if self.source and event.button() == Qt.MouseButton.LeftButton and not self.space_pan and self.mode != "pan":
             point = self.mapToScene(event.position().toPoint())
-            in_editor = self.inline_editor and self.inline_editor[0].sceneBoundingRect().contains(point)
+            in_editor = self._inline_contains_scene_point(point)
             if not in_editor:
                 self.finish_inline()
                 point = self.mapToScene(event.position().toPoint())

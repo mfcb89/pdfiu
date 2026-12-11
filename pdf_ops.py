@@ -304,6 +304,11 @@ class FormField:
     value: object
     options: tuple
     box: tuple
+    on_state: str = ""
+    checked: bool = False
+    widget_index: int = -1
+    reset_fields: tuple = ()
+    reset_exclude: bool = False
 
 
 def check_form_type(reader):
@@ -341,9 +346,118 @@ def convert_hybrid_form(source, destination):
 
 
 def widget_field(widget):
-    if "/T" in widget or "/TM" in widget or "/Parent" not in widget:
-        return widget
-    return widget["/Parent"]
+    current = widget
+    for _ in range(30):
+        if "/T" in current or "/Parent" not in current:
+            return current
+        current = current["/Parent"].get_object()
+    return current
+
+
+def _widget_field_chain(widget):
+    terminal = widget_field(widget)
+    field = widget
+    attributes = {}
+    for _ in range(30):
+        for key in ("/FT", "/Ff", "/V", "/Opt", "/DV"):
+            if key in field:
+                attributes.setdefault(key, field[key])
+        if "/Parent" not in field:
+            break
+        field = field["/Parent"].get_object()
+    return terminal, attributes
+
+
+def _widget_normal_ap(widget):
+    ap = widget.get("/AP")
+    ap = ap.get_object() if ap is not None else None
+    if not isinstance(ap, DictionaryObject):
+        return None
+    normal = ap.get("/N")
+    normal = normal.get_object() if normal is not None else None
+    if isinstance(normal, DictionaryObject) and not isinstance(normal, StreamObject):
+        return normal
+    return None
+
+
+def _normalize_btn_state(value):
+    if value is None or value == "":
+        return "/Off"
+    text = str(value)
+    return text if text.startswith("/") else f"/{text}"
+
+
+def _widget_on_state(widget, fallback_states=()):
+    normal = _widget_normal_ap(widget)
+    if normal is not None:
+        for key in normal.keys():
+            state = str(key)
+            if state != "/Off":
+                return state
+    for state in fallback_states:
+        text = str(state)
+        if text != "/Off":
+            return text
+    return "/Yes"
+
+
+def _widget_kid_index(widget, terminal):
+    kids = terminal.get("/Kids")
+    if not kids:
+        return -1
+    target_ref = getattr(widget, "indirect_reference", None)
+    for index, ref in enumerate(kids):
+        kid = ref.get_object()
+        if kid is widget:
+            return index
+        if target_ref is not None and getattr(ref, "idnum", None) == target_ref.idnum:
+            return index
+    return -1
+
+
+def _button_reset_action(widget, reader):
+    candidates = []
+    if "/A" in widget:
+        candidates.append(widget["/A"].get_object())
+    aa = widget.get("/AA")
+    aa = aa.get_object() if aa is not None else None
+    if isinstance(aa, DictionaryObject):
+        for trigger in ("/U", "/D"):
+            if trigger in aa:
+                candidates.append(aa[trigger].get_object())
+    for action in candidates:
+        if not isinstance(action, DictionaryObject):
+            continue
+        subtype = action.get("/S")
+        if subtype == "/ResetForm":
+            exclude = bool(int(action.get("/Flags", 0)) & 1)
+            names = []
+            for item in action.get("/Fields", ()):
+                obj = item.get_object() if hasattr(item, "get_object") else item
+                if isinstance(obj, DictionaryObject):
+                    names.append(reader._get_qualified_field_name(parent=widget_field(obj)))
+                else:
+                    names.append(str(obj))
+            return tuple(names), exclude
+        if subtype == "/JavaScript":
+            js_obj = action.get("/JS")
+            js_obj = js_obj.get_object() if js_obj is not None and hasattr(js_obj, "get_object") else js_obj
+            if isinstance(js_obj, StreamObject):
+                try:
+                    script = js_obj.get_data().decode("utf-8", errors="ignore")
+                except Exception:
+                    script = ""
+            else:
+                script = str(js_obj or "")
+            match = re.search(r"resetForm\s*\(([^)]*)\)", script)
+            if match:
+                arg = match.group(1).strip()
+                if not arg:
+                    return (), False
+                names = re.findall(r"""["']([^"']+)["']""", arg)
+                if names:
+                    return tuple(names), False
+    return None
 
 
 def form_fields(reader, index, *, known=None, visible_only=False):
@@ -357,65 +471,315 @@ def form_fields(reader, index, *, known=None, visible_only=False):
             continue
         if visible_only and int(widget.get("/F", 0)) & 35:
             continue
-        field = widget
-        attributes = {}
-        for _ in range(30):
-            for key in ("/FT", "/Ff", "/V", "/Opt"):
-                if key in field:
-                    attributes.setdefault(key, field[key])
-            if "/Parent" not in field:
-                break
-            field = field["/Parent"]
-        name = reader._get_qualified_field_name(parent=widget_field(widget))
+        terminal, attributes = _widget_field_chain(widget)
+        name = reader._get_qualified_field_name(parent=terminal)
         kind = attributes.get("/FT")
         flags = int(attributes.get("/Ff", 0))
-        if name not in known or kind not in ("/Tx", "/Btn", "/Ch") or flags & 1:
+        if kind not in ("/Tx", "/Btn", "/Ch") or flags & 1:
+            continue
+        if name not in known and kind != "/Btn":
             continue
         options = []
         value = attributes.get("/V", "")
+        on_state = ""
+        checked = False
+        widget_index = -1
+        reset_fields = ()
+        reset_exclude = False
         if kind == "/Btn":
             if flags & (1 << 16):
-                continue
-            states = known[name].get("/_States_") or ()
-            options = [(tr("Sin marcar") if state == "/Off" else str(state)[1:], str(state)) for state in states]
-            if not options:
-                continue
+                reset_info = _button_reset_action(widget, reader)
+                if reset_info is None:
+                    continue
+                reset_fields, reset_exclude = reset_info
+            else:
+                known_states = list((known.get(name) or {}).get("/_States_") or ())
+                normal = _widget_normal_ap(widget)
+                if normal is not None:
+                    for key in normal.keys():
+                        if str(key) not in known_states:
+                            known_states.append(str(key))
+                on_state = _widget_on_state(widget, known_states)
+                if on_state and on_state not in known_states:
+                    known_states.append(on_state)
+                if "/Off" not in known_states:
+                    known_states.append("/Off")
+                options = [(tr("Sin marcar") if state == "/Off" else str(state)[1:], str(state)) for state in known_states]
+                widget_index = _widget_kid_index(widget, terminal)
+                as_state = str(widget["/AS"]) if "/AS" in widget else ""
+                val_state = str(value) if value not in (None, "") else ""
+                if as_state:
+                    checked = as_state != "/Off"
+                elif val_state:
+                    checked = val_state != "/Off" and val_state == on_state
+                value = _normalize_btn_state(value)
         elif kind == "/Ch":
             if flags & (1 << 21) and isinstance(value, (list, tuple)):
                 value = tuple(map(str, value))
+            else:
+                value = "" if value is None else str(value)
             for item in attributes.get("/Opt", ()):
                 if isinstance(item, (list, tuple)):
                     export, label = item
                 else:
                     export = label = item
                 options.append((str(label), str(export)))
-        fields.append(FormField(name, str(kind), flags, value, tuple(options), tuple(map(float, widget["/Rect"]))))
+        else:
+            value = "" if value is None else str(value)
+        fields.append(FormField(
+            name, str(kind), flags, value, tuple(options), tuple(map(float, widget["/Rect"])),
+            on_state=on_state, checked=checked, widget_index=widget_index,
+            reset_fields=reset_fields, reset_exclude=reset_exclude,
+        ))
     return fields
 
 
-def fill_form(source, destination, field, value):
-    change_form(source, destination, {field.name: value})
+def _apply_button_updates(writer, button_values, widget_targets):
+    needs_appearances = False
+    by_name = {}
+    for page in writer.pages:
+        for ref in page.get("/Annots", ()):
+            widget = ref.get_object()
+            if widget.get("/Subtype") != "/Widget":
+                continue
+            terminal, attributes = _widget_field_chain(widget)
+            if attributes.get("/FT") != "/Btn":
+                continue
+            name = writer._get_qualified_field_name(parent=terminal)
+            if name not in button_values:
+                continue
+            by_name.setdefault(name, []).append((widget, terminal, attributes))
+
+    for name, entries in by_name.items():
+        target = _normalize_btn_state(button_values[name])
+        target_kid_index = widget_targets.get(name, -1)
+        terminal = entries[0][1]
+        flags = int(entries[0][2].get("/Ff", 0))
+        radios_in_unison = bool(flags & (1 << 25))
+        terminal[NameObject("/V")] = NameObject(target)
+
+        kids = [ref.get_object() for ref in terminal.get("/Kids", ())]
+        if kids:
+            on_states = [_widget_on_state(kid) for kid in kids]
+            duplicate_states = len(set(on_states)) < len(on_states)
+            for idx, kid in enumerate(kids):
+                if kid is not terminal and "/V" in kid:
+                    del kid["/V"]
+                normal = _widget_normal_ap(kid)
+                kid_on = on_states[idx]
+                if target == "/Off":
+                    kid[NameObject("/AS")] = NameObject("/Off")
+                elif target_kid_index >= 0 and (duplicate_states or not radios_in_unison):
+                    if idx == target_kid_index:
+                        kid[NameObject("/AS")] = NameObject(kid_on)
+                        terminal[NameObject("/V")] = NameObject(kid_on)
+                    elif radios_in_unison and normal is not None and target in normal:
+                        kid[NameObject("/AS")] = NameObject(target)
+                    else:
+                        kid[NameObject("/AS")] = NameObject("/Off")
+                else:
+                    if normal is not None:
+                        kid[NameObject("/AS")] = NameObject(target) if target in normal else NameObject("/Off")
+                    else:
+                        kid[NameObject("/AS")] = NameObject(target)
+                        needs_appearances = True
+                if normal is None:
+                    needs_appearances = True
+            # Also sync any page widgets matching this field that weren't in /Kids
+            kid_ids = {id(k) for k in kids}
+            for widget, _, _ in entries:
+                if id(widget) in kid_ids:
+                    continue
+                if widget is not terminal and "/V" in widget:
+                    del widget["/V"]
+                normal = _widget_normal_ap(widget)
+                if target == "/Off":
+                    widget[NameObject("/AS")] = NameObject("/Off")
+                elif normal is not None:
+                    widget[NameObject("/AS")] = NameObject(target) if target in normal else NameObject("/Off")
+                else:
+                    widget[NameObject("/AS")] = NameObject(target)
+                    needs_appearances = True
+        else:
+            for widget, _, _ in entries:
+                widget[NameObject("/V")] = NameObject(target)
+                normal = _widget_normal_ap(widget)
+                if normal is not None:
+                    if target == "/Off" or target in normal:
+                        widget[NameObject("/AS")] = NameObject(target)
+                    else:
+                        widget[NameObject("/AS")] = NameObject("/Off")
+                else:
+                    widget[NameObject("/AS")] = NameObject(target)
+                    needs_appearances = True
+    return needs_appearances
 
 
-def change_form(source, destination, values):
+def _prepare_text_choice_widgets(writer, names):
+    for page in writer.pages:
+        for ref in page.get("/Annots", ()):
+            widget = ref.get_object()
+            if widget.get("/Subtype") != "/Widget":
+                continue
+            terminal, attributes = _widget_field_chain(widget)
+            name = writer._get_qualified_field_name(parent=terminal)
+            if name not in names:
+                continue
+            # Ensure pypdf can see inherited /FT when it only inspects immediate /Parent
+            ft = attributes.get("/FT")
+            if ft and "/FT" not in terminal:
+                terminal[NameObject("/FT")] = NameObject(str(ft))
+            # Ensure /AP /N is an indirect object so pypdf doesn't crash on .indirect_reference.idnum
+            ap = widget.get("/AP")
+            ap = ap.get_object() if ap is not None else None
+            if isinstance(ap, DictionaryObject) and "/N" in ap:
+                normal_raw = ap.raw_get("/N") if hasattr(ap, "raw_get") else ap.get("/N")
+                if getattr(normal_raw, "indirect_reference", None) is None and not hasattr(normal_raw, "idnum"):
+                    ap[NameObject("/N")] = writer._add_object(ap["/N"].get_object())
+
+
+def _fallback_set_text_choice(writer, values):
+    for page in writer.pages:
+        for ref in page.get("/Annots", ()):
+            widget = ref.get_object()
+            if widget.get("/Subtype") != "/Widget":
+                continue
+            terminal, _ = _widget_field_chain(widget)
+            name = writer._get_qualified_field_name(parent=terminal)
+            if name not in values:
+                continue
+            value = values[name]
+            if isinstance(value, (list, tuple)):
+                terminal[NameObject("/V")] = ArrayObject(TextStringObject(str(v)) for v in value)
+            else:
+                terminal[NameObject("/V")] = TextStringObject(str(value))
+            if "/AP" in widget:
+                del widget["/AP"]
+    writer.set_need_appearances_writer(True)
+
+
+def _fix_single_line_text_appearance(writer, names):
+    """Center single-line text fields vertically like Acrobat/Edge instead of pypdf's low baseline."""
+    for page in writer.pages:
+        for ref in page.get("/Annots", ()):
+            widget = ref.get_object()
+            if widget.get("/Subtype") != "/Widget":
+                continue
+            terminal, attributes = _widget_field_chain(widget)
+            if attributes.get("/FT") != "/Tx":
+                continue
+            name = writer._get_qualified_field_name(parent=terminal)
+            if name not in names:
+                continue
+            flags = int(attributes.get("/Ff", 0))
+            if flags & ((1 << 12) | (1 << 24)):  # multiline or comb
+                continue
+            ap = widget.get("/AP")
+            ap = ap.get_object() if ap is not None else None
+            if not isinstance(ap, DictionaryObject) or "/N" not in ap:
+                continue
+            stream = ap["/N"].get_object()
+            if not isinstance(stream, StreamObject) or "/BBox" not in stream:
+                continue
+            try:
+                bx1, by1, bx2, by2 = map(float, stream["/BBox"])
+                bbox_h = abs(by2 - by1)
+                if bbox_h <= 0:
+                    continue
+                raw = stream.get_data().decode("latin1")
+                tf_match = re.search(r"/\S+\s+([0-9]+(?:\.[0-9]+)?)\s+Tf\b", raw)
+                td_match = re.search(r"(-?[0-9]+(?:\.[0-9]+)?)\s+(-?[0-9]+(?:\.[0-9]+)?)\s+Td\b", raw)
+                if not tf_match or not td_match:
+                    continue
+                font_size = float(tf_match.group(1))
+                cur_x = float(td_match.group(1))
+                cur_y = float(td_match.group(2))
+                if font_size <= 0:
+                    continue
+                # Acrobat centers single-line text using cap-height (~0.68 * font_size)
+                # rather than full ascent, keeping descenders clear of the bottom border.
+                ideal_y = (bbox_h - 0.68 * font_size) / 2.0
+                ideal_y = max(min(ideal_y, bbox_h - 0.65 * font_size), 1.5 if bbox_h >= font_size + 2 else 0.8)
+                if ideal_y > cur_y + 0.15:
+                    updated = raw[:td_match.start()] + f"{round(cur_x, 3)} {round(ideal_y, 3)} Td" + raw[td_match.end():]
+                    stream.set_data(updated.encode("latin1"))
+                if "/Matrix" in stream:
+                    del stream["/Matrix"]
+            except Exception:
+                continue
+
+
+def fill_form(source, destination, field, value, *, widget_index=None):
+    targets = {}
+    if widget_index is None:
+        widget_index = getattr(field, "widget_index", -1)
+    if widget_index is not None and widget_index >= 0:
+        targets[field.name] = widget_index
+    change_form(source, destination, {field.name: value}, widget_targets=targets)
+
+
+def change_form(source, destination, values, *, widget_targets=None):
     reader = reader_for(source)
     check_editable(reader)
     check_form_type(reader)
+    known = reader.get_fields() or {}
+    button_values = {}
+    other_values = {}
+    for name, value in values.items():
+        field_info = known.get(name) or {}
+        if field_info.get("/FT") == "/Btn":
+            button_values[name] = value
+        else:
+            other_values[name] = value
     writer = PdfWriter(clone_from=reader)
-    writer.update_page_form_field_values(None, values, auto_regenerate=False)
+    needs_appearances = False
+    if other_values:
+        _prepare_text_choice_widgets(writer, set(other_values))
+        try:
+            writer.update_page_form_field_values(None, other_values, auto_regenerate=False)
+            _fix_single_line_text_appearance(writer, set(other_values))
+        except Exception:
+            _fallback_set_text_choice(writer, other_values)
+            needs_appearances = True
+    if button_values:
+        if _apply_button_updates(writer, button_values, widget_targets or {}):
+            needs_appearances = True
+    if needs_appearances:
+        writer.set_need_appearances_writer(True)
+    updated = writer.get_fields() or {}
+    for name, value in values.items():
+        actual = updated.get(name, {}).get("/V")
+        if name in button_values:
+            expected = _normalize_btn_state(value)
+            if str(actual or "/Off") != expected:
+                raise PdfReadError(tr("No se pudo guardar el valor del campo «{0}».").format(name))
+        elif isinstance(value, (list, tuple)):
+            actual_list = [str(v) for v in actual] if isinstance(actual, (list, tuple)) else ([] if not actual else [str(actual)])
+            if actual_list != [str(v) for v in value]:
+                raise PdfReadError(tr("No se pudo guardar el valor del campo «{0}».").format(name))
+        else:
+            if str(actual or "") != str(value or ""):
+                raise PdfReadError(tr("No se pudo guardar el valor del campo «{0}».").format(name))
     with atomic_output(destination) as temporary:
         writer.write(temporary)
-        updated = reader_for(temporary).get_fields() or {}
-        for name, value in values.items():
-            if updated.get(name, {}).get("/V") != value:
-                raise PdfReadError(tr("No se pudo guardar el valor del campo «{0}».").format(name))
 
 
-def clear_form(source, destination):
+def clear_form(source, destination, *, field_names=(), exclude=False):
     reader = reader_for(source)
+    selected = set(field_names)
     values = {}
     for index in range(len(reader.pages)):
         for field in form_fields(reader, index):
+            if field.kind == "/Btn" and field.flags & (1 << 16):
+                continue
+            if selected:
+                in_selected = field.name in selected or any(
+                    field.name.startswith(f"{prefix}.") for prefix in selected
+                )
+                if exclude and in_selected:
+                    continue
+                if not exclude and not in_selected:
+                    continue
             values[field.name] = "/Off" if field.kind == "/Btn" else [] if field.flags & (1 << 21) else ""
     if not values:
         raise ValueError(tr("No hay campos AcroForm editables para vaciar."))

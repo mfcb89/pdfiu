@@ -400,6 +400,201 @@ class PdfOpsTests(unittest.TestCase):
             self.assertEqual(src.read_bytes(), before_bytes)
             self.assertIn("/AcroForm", PdfReader(str(src)).root_object)
 
+    def test_form_radio_buttons_checkbox_groups_reset_and_text(self):
+        from pypdf import PdfReader, PdfWriter
+        from pypdf.generic import (
+            ArrayObject, DecodedStreamObject, DictionaryObject, FloatObject,
+            NameObject, NumberObject, RectangleObject, TextStringObject,
+        )
+
+        def make_box_ap(writer, filled):
+            stream = DecodedStreamObject()
+            stream[NameObject("/Type")] = NameObject("/XObject")
+            stream[NameObject("/Subtype")] = NameObject("/Form")
+            stream[NameObject("/BBox")] = RectangleObject([0, 0, 20, 20])
+            data = b"0 0 0 rg 2 2 16 16 re f" if filled else b"1 1 1 rg 0 0 20 20 re f"
+            stream.set_data(data)
+            return writer._add_object(stream)
+
+        def build_form_pdf(path):
+            writer = PdfWriter()
+            page = writer.add_blank_page(width=400, height=300)
+            annots = ArrayObject()
+            fields_arr = ArrayObject()
+
+            # 1. Radio group "cumple": SI (/Si) and NO (/No)
+            radio_parent = DictionaryObject({
+                NameObject("/FT"): NameObject("/Btn"),
+                NameObject("/Ff"): NumberObject(1 << 15),
+                NameObject("/T"): TextStringObject("cumple"),
+                NameObject("/V"): NameObject("/Si"),
+                NameObject("/Kids"): ArrayObject(),
+            })
+            radio_parent_ref = writer._add_object(radio_parent)
+            for state, rect, active in (("/Si", [40, 200, 60, 220], True), ("/No", [100, 200, 120, 220], False)):
+                ap_dict = DictionaryObject({
+                    NameObject(state): make_box_ap(writer, True),
+                    NameObject("/Off"): make_box_ap(writer, False),
+                })
+                kid = DictionaryObject({
+                    NameObject("/Type"): NameObject("/Annot"),
+                    NameObject("/Subtype"): NameObject("/Widget"),
+                    NameObject("/Rect"): RectangleObject(rect),
+                    NameObject("/Parent"): radio_parent_ref,
+                    NameObject("/AS"): NameObject(state if active else "/Off"),
+                    NameObject("/AP"): DictionaryObject({NameObject("/N"): ap_dict}),
+                })
+                kid_ref = writer._add_object(kid)
+                radio_parent[NameObject("/Kids")].append(kid_ref)
+                annots.append(kid_ref)
+            fields_arr.append(radio_parent_ref)
+
+            # 2. Mutually exclusive checkbox group "aticos" (Ff = 0, two kids /Si and /No)
+            chk_parent = DictionaryObject({
+                NameObject("/FT"): NameObject("/Btn"),
+                NameObject("/Ff"): NumberObject(0),
+                NameObject("/T"): TextStringObject("aticos"),
+                NameObject("/V"): NameObject("/No"),
+                NameObject("/Kids"): ArrayObject(),
+            })
+            chk_parent_ref = writer._add_object(chk_parent)
+            for state, rect, active in (("/Si", [40, 150, 60, 170], False), ("/No", [100, 150, 120, 170], True)):
+                ap_dict = DictionaryObject({
+                    NameObject(state): make_box_ap(writer, True),
+                    NameObject("/Off"): make_box_ap(writer, False),
+                })
+                kid = DictionaryObject({
+                    NameObject("/Type"): NameObject("/Annot"),
+                    NameObject("/Subtype"): NameObject("/Widget"),
+                    NameObject("/Rect"): RectangleObject(rect),
+                    NameObject("/Parent"): chk_parent_ref,
+                    NameObject("/AS"): NameObject(state if active else "/Off"),
+                    NameObject("/AP"): DictionaryObject({NameObject("/N"): ap_dict}),
+                })
+                kid_ref = writer._add_object(kid)
+                chk_parent[NameObject("/Kids")].append(kid_ref)
+                annots.append(kid_ref)
+            fields_arr.append(chk_parent_ref)
+
+            # 3. Standalone checkbox "aceptar"
+            single_cb = DictionaryObject({
+                NameObject("/Type"): NameObject("/Annot"),
+                NameObject("/Subtype"): NameObject("/Widget"),
+                NameObject("/FT"): NameObject("/Btn"),
+                NameObject("/Ff"): NumberObject(0),
+                NameObject("/T"): TextStringObject("aceptar"),
+                NameObject("/V"): NameObject("/Off"),
+                NameObject("/AS"): NameObject("/Off"),
+                NameObject("/Rect"): RectangleObject([40, 100, 60, 120]),
+                NameObject("/AP"): DictionaryObject({
+                    NameObject("/N"): DictionaryObject({
+                        NameObject("/Yes"): make_box_ap(writer, True),
+                        NameObject("/Off"): make_box_ap(writer, False),
+                    }),
+                }),
+            })
+            cb_ref = writer._add_object(single_cb)
+            annots.append(cb_ref)
+            fields_arr.append(cb_ref)
+
+            # 4. ResetForm pushbutton "borrar_cumple"
+            reset_btn = DictionaryObject({
+                NameObject("/Type"): NameObject("/Annot"),
+                NameObject("/Subtype"): NameObject("/Widget"),
+                NameObject("/FT"): NameObject("/Btn"),
+                NameObject("/Ff"): NumberObject(1 << 16),
+                NameObject("/T"): TextStringObject("borrar_cumple"),
+                NameObject("/Rect"): RectangleObject([150, 200, 200, 220]),
+                NameObject("/A"): DictionaryObject({
+                    NameObject("/S"): NameObject("/ResetForm"),
+                    NameObject("/Fields"): ArrayObject([TextStringObject("cumple")]),
+                }),
+            })
+            reset_ref = writer._add_object(reset_btn)
+            annots.append(reset_ref)
+            fields_arr.append(reset_ref)
+
+            # 5. Text field "proyecto"
+            text_field = DictionaryObject({
+                NameObject("/Type"): NameObject("/Annot"),
+                NameObject("/Subtype"): NameObject("/Widget"),
+                NameObject("/FT"): NameObject("/Tx"),
+                NameObject("/T"): TextStringObject("proyecto"),
+                NameObject("/V"): TextStringObject("Inicial"),
+                NameObject("/DA"): TextStringObject("/Helv 10 Tf 0 g"),
+                NameObject("/Rect"): RectangleObject([40, 40, 300, 64]),
+            })
+            tx_ref = writer._add_object(text_field)
+            annots.append(tx_ref)
+            fields_arr.append(tx_ref)
+
+            page[NameObject("/Annots")] = annots
+            writer._root_object[NameObject("/AcroForm")] = DictionaryObject({
+                NameObject("/Fields"): fields_arr,
+                NameObject("/DA"): TextStringObject("/Helv 10 Tf 0 g"),
+            })
+            with open(path, "wb") as handle:
+                writer.write(handle)
+
+        def box_darkness(pdf_path, box):
+            with self.pdf_ops.pdfium_reader(pdf_path) as doc:
+                image, coords = self.pdf_ops.render_page(doc, 0, width=400, with_coordinates=True)
+            x1, y1 = coords.device(box[0], box[1])
+            x2, y2 = coords.device(box[2], box[3])
+            crop = image.crop((int(min(x1, x2)) + 3, int(min(y1, y2)) + 3, int(max(x1, x2)) - 3, int(max(y1, y2)) - 3)).convert("L")
+            pixels = list(crop.getdata())
+            return sum(pixels) / len(pixels)
+
+        with tempfile.TemporaryDirectory() as folder:
+            src = Path(folder) / "ficha.pdf"
+            out1 = Path(folder) / "ficha_no.pdf"
+            out2 = Path(folder) / "ficha_si.pdf"
+            out3 = Path(folder) / "ficha_reset.pdf"
+            out4 = Path(folder) / "ficha_text.pdf"
+            build_form_pdf(src)
+
+            fields = self.pdf_ops.form_fields(PdfReader(str(src)), 0)
+            cumple_si = next(f for f in fields if f.name == "cumple" and f.on_state == "/Si")
+            cumple_no = next(f for f in fields if f.name == "cumple" and f.on_state == "/No")
+            self.assertTrue(cumple_si.checked)
+            self.assertFalse(cumple_no.checked)
+            self.assertLess(box_darkness(src, cumple_si.box), 50)
+            self.assertGreater(box_darkness(src, cumple_no.box), 200)
+
+            # Switch SI -> NO
+            self.pdf_ops.fill_form(src, out1, cumple_no, cumple_no.on_state)
+            reader1 = PdfReader(str(out1))
+            # /V on parent must be a NameObject, never TextStringObject
+            self.assertIsInstance(reader1.get_fields()["cumple"]["/V"], NameObject)
+            fields1 = self.pdf_ops.form_fields(reader1, 0)
+            si1 = next(f for f in fields1 if f.name == "cumple" and f.on_state == "/Si")
+            no1 = next(f for f in fields1 if f.name == "cumple" and f.on_state == "/No")
+            self.assertFalse(si1.checked)
+            self.assertTrue(no1.checked)
+            self.assertGreater(box_darkness(out1, si1.box), 200)
+            self.assertLess(box_darkness(out1, no1.box), 50)
+
+            # Switch NO -> SI
+            self.pdf_ops.fill_form(out1, out2, si1, si1.on_state)
+            fields2 = self.pdf_ops.form_fields(PdfReader(str(out2)), 0)
+            self.assertTrue(next(f for f in fields2 if f.name == "cumple" and f.on_state == "/Si").checked)
+            self.assertFalse(next(f for f in fields2 if f.name == "cumple" and f.on_state == "/No").checked)
+
+            # ResetForm pushbutton clears only "cumple" and keeps "aticos" intact
+            reset_btn = next(f for f in fields2 if f.name == "borrar_cumple")
+            self.assertEqual(reset_btn.reset_fields, ("cumple",))
+            self.pdf_ops.clear_form(out2, out3, field_names=reset_btn.reset_fields, exclude=reset_btn.reset_exclude)
+            fields3 = self.pdf_ops.form_fields(PdfReader(str(out3)), 0)
+            self.assertFalse(next(f for f in fields3 if f.name == "cumple" and f.on_state == "/Si").checked)
+            self.assertFalse(next(f for f in fields3 if f.name == "cumple" and f.on_state == "/No").checked)
+            self.assertTrue(next(f for f in fields3 if f.name == "aticos" and f.on_state == "/No").checked)
+
+            # Text field with Spanish characters
+            tx = next(f for f in fields3 if f.name == "proyecto")
+            self.pdf_ops.fill_form(out3, out4, tx, "Proyecto Básico — Nº 12")
+            fields4 = self.pdf_ops.form_fields(PdfReader(str(out4)), 0)
+            self.assertEqual(next(f for f in fields4 if f.name == "proyecto").value, "Proyecto Básico — Nº 12")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -355,6 +355,145 @@ class UiSmokeTests(unittest.TestCase):
             mime_bad.setUrls([QUrl.fromLocalFile(str(jpg)), QUrl.fromLocalFile(str(txt))])
             self.assertEqual(PageList.openable_paths(mime_bad), [])
 
+    def test_form_direct_radio_click_and_inline_editors_no_crash(self):
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from pypdf import PdfWriter
+        from pypdf.generic import (
+            ArrayObject, DecodedStreamObject, DictionaryObject,
+            NameObject, NumberObject, RectangleObject, TextStringObject,
+        )
+        from PySide6.QtWidgets import QApplication, QComboBox, QLineEdit
+        import pdfiu
+
+        app = QApplication.instance() or QApplication([])
+        with TemporaryDirectory() as tmp:
+            pdf = Path(tmp) / "form_ui.pdf"
+            writer = PdfWriter()
+            page = writer.add_blank_page(width=400, height=300)
+            annots = ArrayObject()
+            fields_arr = ArrayObject()
+
+            def ap(filled):
+                s = DecodedStreamObject()
+                s[NameObject("/Type")] = NameObject("/XObject")
+                s[NameObject("/Subtype")] = NameObject("/Form")
+                s[NameObject("/BBox")] = RectangleObject([0, 0, 20, 20])
+                s.set_data(b"0 0 0 rg 2 2 16 16 re f" if filled else b"1 1 1 rg 0 0 20 20 re f")
+                return writer._add_object(s)
+
+            radio = DictionaryObject({
+                NameObject("/FT"): NameObject("/Btn"),
+                NameObject("/Ff"): NumberObject(1 << 15),
+                NameObject("/T"): TextStringObject("cumple"),
+                NameObject("/V"): NameObject("/Si"),
+                NameObject("/Kids"): ArrayObject(),
+            })
+            radio_ref = writer._add_object(radio)
+            for state, rect, active in (("/Si", [40, 220, 60, 240], True), ("/No", [100, 220, 120, 240], False)):
+                kid = DictionaryObject({
+                    NameObject("/Type"): NameObject("/Annot"),
+                    NameObject("/Subtype"): NameObject("/Widget"),
+                    NameObject("/Rect"): RectangleObject(rect),
+                    NameObject("/Parent"): radio_ref,
+                    NameObject("/AS"): NameObject(state if active else "/Off"),
+                    NameObject("/AP"): DictionaryObject({
+                        NameObject("/N"): DictionaryObject({
+                            NameObject(state): ap(True),
+                            NameObject("/Off"): ap(False),
+                        })
+                    }),
+                })
+                kid_ref = writer._add_object(kid)
+                radio[NameObject("/Kids")].append(kid_ref)
+                annots.append(kid_ref)
+            fields_arr.append(radio_ref)
+
+            tx = DictionaryObject({
+                NameObject("/Type"): NameObject("/Annot"),
+                NameObject("/Subtype"): NameObject("/Widget"),
+                NameObject("/FT"): NameObject("/Tx"),
+                NameObject("/T"): TextStringObject("municipio"),
+                NameObject("/V"): TextStringObject("Castalla"),
+                NameObject("/DA"): TextStringObject("/Helv 10 Tf 0 g"),
+                NameObject("/Rect"): RectangleObject([40, 140, 240, 164]),
+            })
+            tx_ref = writer._add_object(tx)
+            annots.append(tx_ref)
+            fields_arr.append(tx_ref)
+
+            ch = DictionaryObject({
+                NameObject("/Type"): NameObject("/Annot"),
+                NameObject("/Subtype"): NameObject("/Widget"),
+                NameObject("/FT"): NameObject("/Ch"),
+                NameObject("/Ff"): NumberObject(1 << 17),
+                NameObject("/T"): TextStringObject("mes"),
+                NameObject("/V"): TextStringObject("Enero"),
+                NameObject("/Opt"): ArrayObject([TextStringObject("Enero"), TextStringObject("Diciembre")]),
+                NameObject("/DA"): TextStringObject("/Helv 10 Tf 0 g"),
+                NameObject("/Rect"): RectangleObject([40, 80, 200, 104]),
+            })
+            ch_ref = writer._add_object(ch)
+            annots.append(ch_ref)
+            fields_arr.append(ch_ref)
+
+            page[NameObject("/Annots")] = annots
+            writer._root_object[NameObject("/AcroForm")] = DictionaryObject({
+                NameObject("/Fields"): fields_arr,
+                NameObject("/DA"): TextStringObject("/Helv 10 Tf 0 g"),
+            })
+            with open(pdf, "wb") as handle:
+                writer.write(handle)
+
+            window = pdfiu.PDFiu(show_startup=False)
+            try:
+                window.open_path(pdf)
+                app.processEvents()
+
+                # Direct click on NO radio button toggles immediately without opening a popup editor
+                no_field = next(f for f in window.current_fields if f.name == "cumple" and f.on_state == "/No")
+                window.apply_form_field(no_field)
+                app.processEvents()
+                self.assertIsNone(window.view.inline_editor)
+                self.assertTrue(next(f for f in window.current_fields if f.name == "cumple" and f.on_state == "/No").checked)
+                self.assertFalse(next(f for f in window.current_fields if f.name == "cumple" and f.on_state == "/Si").checked)
+
+                # Direct click on SI switches back immediately
+                si_field = next(f for f in window.current_fields if f.name == "cumple" and f.on_state == "/Si")
+                window.apply_form_field(si_field)
+                app.processEvents()
+                self.assertIsNone(window.view.inline_editor)
+                self.assertTrue(next(f for f in window.current_fields if f.name == "cumple" and f.on_state == "/Si").checked)
+
+                # Inline text editor commits cleanly via editingFinished without crashing
+                tx_field = next(f for f in window.current_fields if f.name == "municipio")
+                window.apply_form_field(tx_field)
+                self.assertIsNotNone(window.view.inline_editor)
+                line_edit = window.view.inline_editor[1]
+                self.assertIsInstance(line_edit, QLineEdit)
+                line_edit.setText("Alicante")
+                line_edit.editingFinished.emit()
+                app.processEvents()
+                self.assertIsNone(window.view.inline_editor)
+                self.assertEqual(next(f for f in window.current_fields if f.name == "municipio").value, "Alicante")
+
+                # Inline combobox commits cleanly via activated without crashing
+                ch_field = next(f for f in window.current_fields if f.name == "mes")
+                window.apply_form_field(ch_field)
+                self.assertIsNotNone(window.view.inline_editor)
+                combo = window.view.inline_editor[1]
+                self.assertIsInstance(combo, QComboBox)
+                combo.setCurrentIndex(1)
+                combo.activated.emit(1)
+                app.processEvents()
+                self.assertIsNone(window.view.inline_editor)
+                self.assertEqual(next(f for f in window.current_fields if f.name == "mes").value, "Diciembre")
+            finally:
+                window.dirty = False
+                window.view.close_pdfium_document()
+                window.close()
+
 
 if __name__ == "__main__":
     unittest.main()
