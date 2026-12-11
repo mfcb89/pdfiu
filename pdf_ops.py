@@ -2,7 +2,7 @@ from translations import tr
 from search_query import SearchQuery
 
 from contextlib import contextmanager
-from ctypes import byref, cast, c_double, c_void_p
+from ctypes import byref, cast, c_double, c_ushort, c_void_p
 from dataclasses import dataclass
 from functools import lru_cache
 from io import BytesIO
@@ -162,6 +162,114 @@ def document_text(document, index):
     finally:
         if page is not None:
             page.close()
+
+
+_COPY_REPLACE_MAP = str.maketrans({
+    "\uf020": " ",
+    "\uf02d": "-",
+    "\uf06f": "○",
+    "\uf071": "❑",
+    "\uf075": "❖",
+    "\uf076": "❖",
+    "\uf0a0": " ",
+    "\uf0a7": "▪",
+    "\uf0a8": "☐",
+    "\uf0b0": "°",
+    "\uf0b7": "•",
+    "\uf0d4": "→",
+    "\uf0d8": "➢",
+    "\uf0e0": "→",
+    "\uf0fc": "✓",
+    "\uf0fe": "☑",
+    "\ufb00": "ff",
+    "\ufb01": "fi",
+    "\ufb02": "fl",
+    "\ufb03": "ffi",
+    "\ufb04": "ffl",
+    "\ufb05": "st",
+    "\ufb06": "st",
+})
+_COPY_STRIP_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u00ad\u200b\ud800-\udfff\ufeff\ufffe\uffff]")
+_COPY_SPACES_RE = re.compile(r"[\u00a0\u1680\u2000-\u200a\u202f\u205f]")
+
+
+def sanitize_copied_text(text):
+    """Clean PDF extraction artifacts, control characters, and line endings for clipboard copy."""
+    if not text:
+        return ""
+    for marker in ("\ufffe\r\n", "\ufffe\r", "\ufffe\n", "\u00ad\r\n", "\u00ad\r", "\u00ad\n"):
+        text = text.replace(marker, "")
+    text = text.replace("\r\n", "\n").replace("\r", "\n").replace("\u2028", "\n").replace("\u2029", "\n")
+    text = _COPY_STRIP_RE.sub("", text)
+    text = text.translate(_COPY_REPLACE_MAP)
+    text = _COPY_SPACES_RE.sub(" ", text)
+    return unicodedata.normalize("NFC", text)
+
+
+def extract_text_range(content, start=0, count=-1):
+    """Extract and sanitize text from a PDFium textpage without recursion, buffer, or encoding bugs."""
+    total = content.count_chars()
+    if total <= 0:
+        return ""
+    start = max(0, start)
+    stop = total - 1 if count < 0 else min(total - 1, start + count - 1)
+    if start > stop:
+        return ""
+
+    raw = content.raw
+    while (
+        start <= stop
+        and pdfium.raw.FPDFText_IsGenerated(raw, start) == 1
+        and pdfium.raw.FPDFText_GetUnicode(raw, start) in (0x000D, 0x000A)
+    ):
+        start += 1
+    while (
+        stop >= start
+        and pdfium.raw.FPDFText_IsGenerated(raw, stop) == 1
+        and pdfium.raw.FPDFText_GetUnicode(raw, stop) in (0x000D, 0x000A)
+    ):
+        stop -= 1
+    if start > stop:
+        return ""
+
+    u_start = pdfium.raw.FPDFText_GetUnicode(raw, start)
+    if 0xDC00 <= u_start <= 0xDFFF and start > 0:
+        if 0xD800 <= pdfium.raw.FPDFText_GetUnicode(raw, start - 1) <= 0xDBFF:
+            start -= 1
+    u_stop = pdfium.raw.FPDFText_GetUnicode(raw, stop)
+    if 0xD800 <= u_stop <= 0xDBFF and stop + 1 < total:
+        if 0xDC00 <= pdfium.raw.FPDFText_GetUnicode(raw, stop + 1) <= 0xDFFF:
+            stop += 1
+
+    a_start, a_stop = start, stop
+    while a_start <= a_stop and pdfium.raw.FPDFText_GetTextIndexFromCharIndex(raw, a_start) < 0:
+        a_start += 1
+    while a_stop >= a_start and pdfium.raw.FPDFText_GetTextIndexFromCharIndex(raw, a_stop) < 0:
+        a_stop -= 1
+    if a_start > a_stop:
+        return ""
+
+    t_start = pdfium.raw.FPDFText_GetTextIndexFromCharIndex(raw, a_start)
+    t_end = pdfium.raw.FPDFText_GetTextIndexFromCharIndex(raw, a_stop)
+    t_next = None
+    for probe in range(a_stop + 1, total):
+        ti = pdfium.raw.FPDFText_GetTextIndexFromCharIndex(raw, probe)
+        if ti >= 0:
+            t_next = ti
+            break
+    span_len = max(
+        t_end - t_start + 2,
+        (t_next - t_start + 2) if t_next is not None else (t_end - t_start + 66),
+        (a_stop - a_start + 1) + 2,
+    )
+    buffer = (c_ushort * span_len)()
+    out_count = pdfium.raw.FPDFText_GetText(raw, a_start, a_stop - a_start + 1, buffer)
+    if out_count <= 1:
+        return ""
+    raw_text = bytes(memoryview(buffer)[:min(out_count - 1, span_len)]).decode("utf-16-le", errors="ignore")
+    if raw_text.endswith("\ufffe") and pdfium.raw.FPDFText_IsHyphen(raw, a_stop) == 1:
+        raw_text = raw_text[:-1] + "-"
+    return sanitize_copied_text(raw_text)
 
 
 _SEARCH_CLUSTERS = re.compile(r"\s+|\S[\u0300-\u036f]*")

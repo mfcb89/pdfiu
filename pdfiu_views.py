@@ -5,10 +5,16 @@ from contextlib import ExitStack
 from dataclasses import dataclass, field as dataclass_field
 from math import ceil, floor
 from pathlib import Path
+import ctypes
 import json
+import math
+import sys
 import time
+import unicodedata
 
-from PySide6.QtCore import QEvent, QMimeData, QPoint, QPointF, QRect, QRectF, QSize, Qt, QThread, QTimer, Signal
+import pypdfium2 as pdfium
+
+from PySide6.QtCore import QEvent, QEventLoop, QMimeData, QPoint, QPointF, QRect, QRectF, QSize, Qt, QThread, QTimer, Signal
 from PySide6.QtGui import QColor, QDrag, QImage, QKeySequence, QPainterPath, QPen, QPixmap, QTransform
 from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QComboBox, QFrame, QGraphicsDropShadowEffect, QGraphicsScene, QGraphicsView,
@@ -16,13 +22,83 @@ from PySide6.QtWidgets import (
     QStyledItemDelegate, QTabBar,
 )
 
-from pdf_ops import Coordinates, OperationCancelled, document_text, page_text, pdfium_reader, render_page, render_page_tile
+from pdf_ops import (
+    Coordinates, OperationCancelled, document_text, extract_text_range, page_text, pdfium_reader,
+    render_page, render_page_tile,
+)
 from pdfiu_ui import MotionButton, SEARCH_EXCERPT_ROLE, icon, text_line_boxes
 from tool_help import tool_hint
 from translations import tr
 
 
 SEARCH_PAGE_COUNT_ROLE = Qt.ItemDataRole.UserRole + 3
+
+
+def set_clipboard_text(text):
+    """Write plain text to the system clipboard reliably across platforms."""
+    clipboard = QApplication.clipboard()
+    if sys.platform != "win32" or QApplication.platformName() != "windows":
+        clipboard.setText(text)
+        return
+
+    flags = QEventLoop.ProcessEventsFlag.ExcludeUserInputEvents
+    for attempt in range(10):
+        clipboard.setText(text)
+        if clipboard.ownsClipboard() and clipboard.text() == text:
+            return
+        QApplication.processEvents(flags)
+        if clipboard.ownsClipboard() and clipboard.text() == text:
+            return
+        if attempt < 9:
+            time.sleep(0.02)
+            QApplication.processEvents(flags)
+
+    from ctypes import wintypes
+
+    win_text = text.replace("\r\n", "\n").replace("\r", "\n").replace("\n", "\r\n")
+    data = (win_text + "\x00").encode("utf-16-le")
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+
+    user32.OpenClipboard.argtypes = [wintypes.HWND]
+    user32.OpenClipboard.restype = wintypes.BOOL
+    user32.CloseClipboard.argtypes = []
+    user32.CloseClipboard.restype = wintypes.BOOL
+    user32.EmptyClipboard.argtypes = []
+    user32.EmptyClipboard.restype = wintypes.BOOL
+    user32.SetClipboardData.argtypes = [wintypes.UINT, wintypes.HANDLE]
+    user32.SetClipboardData.restype = wintypes.HANDLE
+
+    kernel32.GlobalAlloc.argtypes = [wintypes.UINT, ctypes.c_size_t]
+    kernel32.GlobalAlloc.restype = wintypes.HGLOBAL
+    kernel32.GlobalLock.argtypes = [wintypes.HGLOBAL]
+    kernel32.GlobalLock.restype = ctypes.c_void_p
+    kernel32.GlobalUnlock.argtypes = [wintypes.HGLOBAL]
+    kernel32.GlobalUnlock.restype = wintypes.BOOL
+    kernel32.GlobalFree.argtypes = [wintypes.HGLOBAL]
+    kernel32.GlobalFree.restype = wintypes.HGLOBAL
+
+    for _ in range(25):
+        if user32.OpenClipboard(None):
+            h_mem = None
+            try:
+                if user32.EmptyClipboard():
+                    h_mem = kernel32.GlobalAlloc(0x0042, len(data))
+                    if h_mem:
+                        ptr = kernel32.GlobalLock(h_mem)
+                        if ptr:
+                            ctypes.memmove(ptr, data, len(data))
+                            kernel32.GlobalUnlock(h_mem)
+                            if user32.SetClipboardData(13, h_mem):
+                                h_mem = None
+                                return
+            finally:
+                if h_mem:
+                    kernel32.GlobalFree(h_mem)
+                user32.CloseClipboard()
+        QApplication.processEvents(flags)
+        time.sleep(0.015)
+        QApplication.processEvents(flags)
 
 
 def search_result_item(page, match=None, *, count=None):
@@ -158,6 +234,7 @@ class PageView(QGraphicsView):
         self.text_page = None
         self.text_anchor = self.text_end = None
         self._selection_anchor = None
+        self._page_text_rects = []
         self._last_double_click_time = 0.0
         self._last_double_click_pos = QPointF()
         self.text_marks = []
@@ -345,8 +422,35 @@ class PageView(QGraphicsView):
         self.text_page = None
         self.text_anchor = self.text_end = None
         self._selection_anchor = None
+        self._page_text_rects = []
         self.set_copied_text("")
         self.clear_text_marks()
+
+    @staticmethod
+    def _logical_unit_at(raw, total, pos):
+        pos = max(0, min(pos, total - 1))
+        code = pdfium.raw.FPDFText_GetUnicode(raw, pos)
+        if 0xDC00 <= code <= 0xDFFF and pos > 0:
+            prev = pdfium.raw.FPDFText_GetUnicode(raw, pos - 1)
+            if 0xD800 <= prev <= 0xDBFF:
+                scalar = ((prev - 0xD800) << 10) + (code - 0xDC00) + 0x10000
+                return pos - 1, pos, scalar, chr(scalar)
+        if 0xD800 <= code <= 0xDBFF and pos + 1 < total:
+            nxt = pdfium.raw.FPDFText_GetUnicode(raw, pos + 1)
+            if 0xDC00 <= nxt <= 0xDFFF:
+                scalar = ((code - 0xD800) << 10) + (nxt - 0xDC00) + 0x10000
+                return pos, pos + 1, scalar, chr(scalar)
+        if 0xD800 <= code <= 0xDFFF or code >= 0x110000:
+            return pos, pos, code, ""
+        return pos, pos, code, chr(code)
+
+    @staticmethod
+    def _is_word_char(ch):
+        return bool(ch) and (ch.isalnum() or ch == "_" or unicodedata.combining(ch) > 0)
+
+    @staticmethod
+    def _is_line_wrap_hyphen(raw, pos, code):
+        return code == 0x00AD or pdfium.raw.FPDFText_IsHyphen(raw, pos) == 1
 
     @staticmethod
     def word_span_at(text, index):
@@ -371,58 +475,224 @@ class PageView(QGraphicsView):
             stop += 1
         return start, stop
 
-    @staticmethod
-    def line_span_at(content, index):
+    @classmethod
+    def word_char_span_at(cls, content, index):
         total = content.count_chars()
         if total <= 0:
             return 0, 0
-        index = max(0, min(index, total - 1))
-        full = content.get_text_range()
-        direct = len(full) == total
+        raw = content.raw
+        u_start, u_end, code, ch = cls._logical_unit_at(raw, total, index)
+        if code in (0x000D, 0x000A) and u_start > 0:
+            p_start, p_end, p_code, p_ch = cls._logical_unit_at(raw, total, u_start - 1)
+            if p_code not in (0x000D, 0x000A):
+                u_start, u_end, code, ch = p_start, p_end, p_code, p_ch
+        if code in (0x000D, 0x000A):
+            return u_start, u_end
 
-        def char_at(pos):
-            return full[pos] if direct else (content.get_text_range(pos, 1) or "")
+        if cls._is_line_wrap_hyphen(raw, u_start, code):
+            has_left = u_start > 0 and cls._is_word_char(cls._logical_unit_at(raw, total, u_start - 1)[3])
+            has_right = u_end + 1 < total and cls._is_word_char(cls._logical_unit_at(raw, total, u_end + 1)[3])
+            word_mode = has_left and has_right
+        else:
+            word_mode = cls._is_word_char(ch)
 
-        if char_at(index) in "\r\n" and index > 0 and char_at(index - 1) not in "\r\n":
-            index -= 1
-        raw_start = raw_end = index
-        while raw_start > 0 and char_at(raw_start - 1) not in "\r\n":
-            raw_start -= 1
-        while raw_end + 1 < total and char_at(raw_end + 1) not in "\r\n":
-            raw_end += 1
+        if word_mode:
+            start, stop = u_start, u_end
+            while start > 0:
+                p_start, p_end, p_code, p_ch = cls._logical_unit_at(raw, total, start - 1)
+                if cls._is_word_char(p_ch):
+                    start = p_start
+                elif cls._is_line_wrap_hyphen(raw, p_start, p_code) and p_start > 0:
+                    pp_start, _, _, pp_ch = cls._logical_unit_at(raw, total, p_start - 1)
+                    if cls._is_word_char(pp_ch):
+                        start = pp_start
+                    else:
+                        break
+                else:
+                    break
+            while stop + 1 < total:
+                n_start, n_end, n_code, n_ch = cls._logical_unit_at(raw, total, stop + 1)
+                if cls._is_word_char(n_ch):
+                    stop = n_end
+                elif cls._is_line_wrap_hyphen(raw, n_start, n_code) and n_end + 1 < total:
+                    _, nn_end, _, nn_ch = cls._logical_unit_at(raw, total, n_end + 1)
+                    if cls._is_word_char(nn_ch):
+                        stop = nn_end
+                    else:
+                        break
+                else:
+                    break
+            return start, stop
+
+        if ch.isspace():
+            pred = lambda c_code, c_ch: bool(c_ch) and c_ch.isspace() and c_code not in (0x000D, 0x000A)
+        else:
+            pred = lambda c_code, c_ch: (
+                c_code not in (0x000D, 0x000A)
+                and not cls._is_word_char(c_ch)
+                and not (c_ch and c_ch.isspace())
+            )
+        start, stop = u_start, u_end
+        while start > 0:
+            p_start, _, p_code, p_ch = cls._logical_unit_at(raw, total, start - 1)
+            if pred(p_code, p_ch):
+                start = p_start
+            else:
+                break
+        while stop + 1 < total:
+            _, n_end, n_code, n_ch = cls._logical_unit_at(raw, total, stop + 1)
+            if pred(n_code, n_ch):
+                stop = n_end
+            else:
+                break
+        return start, stop
+
+    @classmethod
+    def line_span_at(cls, content, index):
+        total = content.count_chars()
+        if total <= 0:
+            return 0, 0
+        raw = content.raw
+        u_start, u_end, code, _ = cls._logical_unit_at(raw, total, index)
+        if code in (0x000D, 0x000A) and u_start > 0:
+            p_start, p_end, p_code, _ = cls._logical_unit_at(raw, total, u_start - 1)
+            if p_code not in (0x000D, 0x000A):
+                u_start, u_end, code, _ = p_start, p_end, p_code, _
+
+        raw_start, raw_end = u_start, u_end
+        while raw_start > 0:
+            p_start, _, p_code, _ = cls._logical_unit_at(raw, total, raw_start - 1)
+            if p_code in (0x000D, 0x000A):
+                break
+            raw_start = p_start
+        while raw_end + 1 < total:
+            _, n_end, n_code, _ = cls._logical_unit_at(raw, total, raw_end + 1)
+            if n_code in (0x000D, 0x000A):
+                break
+            raw_end = n_end
 
         try:
-            _, b0, _, t0 = content.get_charbox(index)
-            ref_h = max(abs(t0 - b0), 4.0)
-            ref_cy = (b0 + t0) / 2.0
-            tol = max(ref_h * 0.8, 5.0)
+            l0, b0, r0, t0 = content.get_charbox(u_start)
+            angle = pdfium.raw.FPDFText_GetCharAngle(raw, u_start)
+            vertical = abs(math.sin(angle)) > abs(math.cos(angle))
+            if vertical:
+                ref_w = max(abs(r0 - l0), 4.0)
+                ref_cx = (l0 + r0) / 2.0
+                tol = max(ref_w * 0.8, 5.0)
+            else:
+                ref_h = max(abs(t0 - b0), 4.0)
+                ref_cy = (b0 + t0) / 2.0
+                tol = max(ref_h * 0.8, 5.0)
         except Exception:
             return raw_start, raw_end
 
         def same_visual_line(pos):
-            ch = char_at(pos)
-            if not ch or ch in "\r\n":
+            _, _, c_code, c_ch = cls._logical_unit_at(raw, total, pos)
+            if c_code in (0x000D, 0x000A):
                 return False
-            if ch.isspace():
+            if c_code == 0 or (c_ch and c_ch.isspace()):
                 return True
             try:
-                _, b, _, t = content.get_charbox(pos)
-                if b == t == 0:
+                l, b, r, t = content.get_charbox(pos)
+                if l == b == r == t == 0:
                     return True
+                if vertical:
+                    return abs((l + r) / 2.0 - ref_cx) <= tol
                 return abs((b + t) / 2.0 - ref_cy) <= tol
             except Exception:
                 return True
 
-        start = stop = index
-        while start > raw_start and same_visual_line(start - 1):
-            start -= 1
-        while stop < raw_end and same_visual_line(stop + 1):
-            stop += 1
-        while start < stop and char_at(start).isspace():
-            start += 1
-        while stop > start and char_at(stop).isspace():
-            stop -= 1
+        start, stop = u_start, u_end
+        while start > raw_start:
+            p_start, _, _, _ = cls._logical_unit_at(raw, total, start - 1)
+            if same_visual_line(p_start):
+                start = p_start
+            else:
+                break
+        while stop < raw_end:
+            n_start, n_end, _, _ = cls._logical_unit_at(raw, total, stop + 1)
+            if same_visual_line(n_start):
+                stop = n_end
+            else:
+                break
+        while start < stop:
+            _, c_end, c_code, c_ch = cls._logical_unit_at(raw, total, start)
+            if c_code in (0x000D, 0x000A) or (c_ch and c_ch.isspace()):
+                if c_end >= stop:
+                    break
+                start = c_end + 1
+            else:
+                break
+        while stop > start:
+            c_start, _, c_code, c_ch = cls._logical_unit_at(raw, total, stop)
+            if c_code in (0x000D, 0x000A) or (c_ch and c_ch.isspace()):
+                if c_start <= start:
+                    break
+                stop = c_start - 1
+            else:
+                break
         return start, stop
+
+    @staticmethod
+    def _page_scene_rects(content, coordinates):
+        rects = []
+        for idx in range(content.count_rects()):
+            x1, y1, x2, y2 = content.get_rect(idx)
+            rect = QRectF(QPointF(*coordinates.device(x1, y1)), QPointF(*coordinates.device(x2, y2))).normalized()
+            if rect.width() > 0 or rect.height() > 0:
+                rects.append(rect)
+        return rects
+
+    @staticmethod
+    def _char_index_at_point(content, coordinates, point, *, for_anchor=False, scene_rects=None):
+        x, y = coordinates.at(point.x(), point.y())
+        rotated = abs(coordinates.right[1]) > abs(coordinates.right[0])
+        hit = content.get_index(x, y, 12, 12)
+        if hit is not None:
+            return hit
+        hit = content.get_index(x, y, 12, 38) if rotated else content.get_index(x, y, 38, 12)
+        if hit is not None or for_anchor:
+            return hit
+        hit = content.get_index(x, y, 14, 144) if rotated else content.get_index(x, y, 144, 14)
+        if hit is not None or not scene_rects:
+            return hit
+
+        best_rect = None
+        best_dist = None
+        px_s, py_s = point.x(), point.y()
+        for rect in scene_rects:
+            dx = 0.0 if rect.left() <= px_s <= rect.right() else (rect.left() - px_s if px_s < rect.left() else px_s - rect.right())
+            dy = 0.0 if rect.top() <= py_s <= rect.bottom() else (rect.top() - py_s if py_s < rect.top() else py_s - rect.bottom())
+            vertical_rect = rect.height() > max(rect.width() * 2.0, 32.0)
+            dist = (dx, dy) if vertical_rect else (dy, dx)
+            if best_dist is None or dist < best_dist:
+                best_dist = dist
+                best_rect = rect
+        if best_rect is None:
+            return None
+
+        if best_rect.height() > max(best_rect.width() * 2.0, 32.0):
+            cx = best_rect.center().x()
+            if best_rect.height() <= 1.0:
+                cy = best_rect.center().y()
+            else:
+                cy = min(max(py_s, best_rect.top() + 0.5), best_rect.bottom() - 0.5)
+        else:
+            if py_s > best_rect.bottom() + max(best_rect.height() * 0.5, 4.0):
+                cx = max(best_rect.left(), best_rect.right() - 1.0)
+            elif py_s < best_rect.top() - max(best_rect.height() * 0.5, 4.0):
+                cx = min(best_rect.right(), best_rect.left() + 1.0)
+            elif best_rect.width() <= 1.0:
+                cx = best_rect.center().x()
+            else:
+                cx = min(max(px_s, best_rect.left() + 0.5), best_rect.right() - 0.5)
+            cy = best_rect.center().y()
+
+        tx, ty = coordinates.at(cx, cy)
+        hit = content.get_index(tx, ty, 16, 16)
+        if hit is None:
+            hit = content.get_index(tx, ty, 36, 36)
+        return hit
 
     def _select_range_from_content(self, content, coordinates, start, stop, *, anchor=None, notify_point=None):
         count = stop - start + 1
@@ -432,7 +702,7 @@ class PageView(QGraphicsView):
         content.count_rects()
         self.mark_text_range(content, coordinates, start, count)
         self._selection_anchor = start if anchor is None else anchor
-        self.set_copied_text(content.get_text_range(start, count))
+        self.set_copied_text(extract_text_range(content, start, count))
         if self.copied_text.strip() and notify_point is not None:
             self.selection_finished.emit(self.mapFromScene(notify_point))
         return bool(self.copied_text.strip())
@@ -448,14 +718,10 @@ class PageView(QGraphicsView):
                 if not total:
                     self.text_error.emit(tr("Esta página no tiene texto seleccionable. Aplica OCR si es un escaneo."))
                     return False
-                hit = content.get_index(*coordinates.at(point.x(), point.y()), 12, 8)
+                hit = content.get_index(*coordinates.at(point.x(), point.y()), 12, 10)
                 if hit is None:
                     return False
-                full = content.get_text_range()
-                if len(full) == total:
-                    start, stop = self.word_span_at(full, hit)
-                else:
-                    start, stop = hit, hit
+                start, stop = self.word_char_span_at(content, hit)
                 return self._select_range_from_content(content, coordinates, start, stop, anchor=start, notify_point=point)
         except Exception as error:
             self.clear_text()
@@ -472,9 +738,11 @@ class PageView(QGraphicsView):
                 if not content.count_chars():
                     self.text_error.emit(tr("Esta página no tiene texto seleccionable. Aplica OCR si es un escaneo."))
                     return False
-                hit = content.get_index(*coordinates.at(point.x(), point.y()), 16, 12)
+                x, y = coordinates.at(point.x(), point.y())
+                rotated = abs(coordinates.right[1]) > abs(coordinates.right[0])
+                hit = content.get_index(x, y, 16, 12)
                 if hit is None:
-                    hit = content.get_index(*coordinates.at(point.x(), point.y()), 144, 12)
+                    hit = content.get_index(x, y, 14, 144) if rotated else content.get_index(x, y, 144, 12)
                 if hit is None:
                     return False
                 start, stop = self.line_span_at(content, hit)
@@ -494,10 +762,10 @@ class PageView(QGraphicsView):
                 total = content.count_chars()
                 if not total:
                     return False
-                x, y = coordinates.at(point.x(), point.y())
-                end = content.get_index(x, y, 12, 12)
-                if end is None:
-                    end = content.get_index(x, y, 144, 12)
+                scene_rects = self._page_scene_rects(content, coordinates)
+                end = self._char_index_at_point(
+                    content, coordinates, point, for_anchor=False, scene_rects=scene_rects
+                )
                 if end is None:
                     return False
                 start, stop = sorted((max(0, min(anchor, total - 1)), end))
@@ -542,8 +810,8 @@ class PageView(QGraphicsView):
                 self.text_error.emit(tr("Esta página no tiene texto seleccionable. Aplica OCR si es un escaneo."))
                 self.clear_text()
                 return
-            self.text_page.count_rects()
-            self.text_anchor = self.text_page.get_index(*coordinates.at(point.x(), point.y()), 12, 8)
+            self._page_text_rects = self._page_scene_rects(self.text_page, coordinates)
+            self.text_anchor = self._char_index_at_point(self.text_page, coordinates, point, for_anchor=True)
             if self.text_anchor is None:
                 self.clear_text()
         except Exception as error:
@@ -551,11 +819,12 @@ class PageView(QGraphicsView):
             self.text_error.emit(str(error))
 
     def extend_text(self, point):
+        if self.text_page is None or self.text_anchor is None:
+            return
         coordinates = self.text_source[2]
-        x, y = coordinates.at(point.x(), point.y())
-        end = self.text_page.get_index(x, y, 8, 12)
-        if end is None:
-            end = self.text_page.get_index(x, y, 144, 12)
+        end = self._char_index_at_point(
+            self.text_page, coordinates, point, for_anchor=False, scene_rects=self._page_text_rects
+        )
         if end is None or end == self.text_end:
             return
         self.text_end = end
@@ -586,7 +855,7 @@ class PageView(QGraphicsView):
         with page_text(path, index, password=self.password) as content:
             content.count_rects()
             self.mark_text_range(content, coordinates, start, count)
-            self.set_copied_text(content.get_text_range(start, count))
+            self.set_copied_text(extract_text_range(content, start, count))
         if self.text_marks:
             self.ensureVisible(self.text_marks[0], 32, 32)
 
@@ -596,19 +865,20 @@ class PageView(QGraphicsView):
             if self.text_end is not None:
                 start, stop = sorted((self.text_anchor, self.text_end))
                 self._selection_anchor = self.text_anchor
-                self.set_copied_text(self.text_page.get_text_range(start, stop - start + 1))
+                self.set_copied_text(extract_text_range(self.text_page, start, stop - start + 1))
                 if self.copied_text.strip():
                     self.selection_finished.emit(self.mapFromScene(point))
         except Exception as error:
             self.clear_text()
             self.text_error.emit(str(error))
         finally:
+            self._page_text_rects = []
             self.text_handles.close()
             self.text_page = None
 
     def copy_text(self):
         if self.copied_text.strip():
-            QApplication.clipboard().setText(self.copied_text)
+            set_clipboard_text(self.copied_text)
             self.text_copied.emit()
             return True
         return False

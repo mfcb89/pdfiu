@@ -2740,6 +2740,13 @@ class PDFiu(QMainWindow):
             self.update_zoom_level(current)
 
     def copy_text(self):
+        focus = QApplication.focusWidget()
+        if isinstance(focus, QLineEdit) and focus is not self.view and focus.hasSelectedText():
+            focus.copy()
+            return
+        if isinstance(focus, (QPlainTextEdit, QTextBrowser)) and focus is not self.view and focus.textCursor().hasSelection():
+            focus.copy()
+            return
         if self.job is None:
             self.view.copy_text()
 

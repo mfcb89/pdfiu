@@ -1,5 +1,5 @@
 {
-  "version": "1.0.1",
+  "version": "1.0.2",
   "url": "https://github.com/mfcb89/pdfiu/releases",
-  "notes": "PDFiu 1.0.1: corrección completa de formularios AcroForm (clic directo en botones de radio y grupos SÍ/NO sin ventanas desplegables, guardado correcto de estados y renderizado inmediato, soporte para botones ResetForm/BORRAR, navegación con Tab y corrección de cierres inesperados al editar campos)."
+  "notes": "PDFiu 1.0.2: corrección integral del copiado de texto con Ctrl+C (limpieza de caracteres invisibles, marcadores U+FFFE en palabras partidas por guion, saltos de línea sueltos, viñetas PUA, ligaduras y normalización NFC), mejoras de selección por arrastre/doble y triple clic/páginas rotadas, respeto del foco en cajas de texto y escritura robusta en el portapapeles de Windows."
 }
