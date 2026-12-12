@@ -12,8 +12,8 @@ PDFiu es una aplicación de escritorio diseñada para procesar documentos PDF **
 
 ## Conexiones de red
 
-- **Versión de Microsoft Store:** PDFiu no realiza conexiones de red por iniciativa propia. Las actualizaciones se gestionan a través de Microsoft Store.
-- **Compilaciones fuera de Microsoft Store:** únicamente se consulta mediante HTTPS el manifiesto público de versiones (`updates.json`) si pulsas manualmente **Ayuda → Buscar actualizaciones…** o si activas expresamente la comprobación al iniciar en **Preferencias**. En esa consulta no se envía ningún dato personal ni contenido de documentos.
+- **Versión de Microsoft Store:** PDFiu no realiza conexiones de red por iniciativa propia. Microsoft Store gestiona las actualizaciones. Puedes abrir la ficha de PDFiu en Microsoft Store desde el menú Ayuda.
+- **Compilaciones independientes y desde código fuente:** PDFiu consulta mediante HTTPS el manifiesto público de versiones (`updates.json`) cuando seleccionas **Ayuda → Buscar actualizaciones…** o al iniciar si está activa la comprobación semanal en **Preferencias** (activada por defecto fuera de Microsoft Store; puedes desactivarla en cualquier momento). Tras una consulta correcta, PDFiu espera siete días antes de volver a comprobar automáticamente. Si la consulta falla, puede volver a intentarlo en el siguiente inicio. La solicitud incluye el nombre y la versión de PDFiu. No se envían documentos ni su contenido. PDFiu no descarga ni instala actualizaciones automáticamente.
 
 ## Contacto
 
@@ -33,8 +33,8 @@ PDFiu is a desktop application designed to process PDF documents **100% locally 
 
 ### Network connections
 
-- **Microsoft Store version:** PDFiu makes no network connections on its own. Updates are managed through Microsoft Store.
-- **Standalone / source builds:** PDFiu only checks the public HTTPS release manifest (`updates.json`) if you manually select **Help → Check for updates…** or explicitly opt in under **Preferences**. No personal data or document contents are sent.
+- **Microsoft Store version:** PDFiu makes no network connections on its own. Microsoft Store manages updates. You can open PDFiu’s Microsoft Store listing from the Help menu.
+- **Standalone and source builds:** PDFiu checks the public HTTPS release manifest (`updates.json`) when you select **Help → Check for updates…** or at startup when weekly checking is enabled in **Preferences** (enabled by default outside Microsoft Store; you can disable it at any time). After a successful check, PDFiu waits seven days before checking automatically again. If a check fails, PDFiu may retry at the next launch. The request includes PDFiu’s name and version. No documents or document contents are sent. PDFiu does not automatically download or install updates.
 
 ### Contact
 

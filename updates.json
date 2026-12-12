@@ -1,5 +1,5 @@
 {
-  "version": "1.0.2",
-  "url": "https://github.com/mfcb89/pdfiu/releases",
-  "notes": "PDFiu 1.0.2: corrección integral del copiado de texto con Ctrl+C (limpieza de caracteres invisibles, marcadores U+FFFE en palabras partidas por guion, saltos de línea sueltos, viñetas PUA, ligaduras y normalización NFC), mejoras de selección por arrastre/doble y triple clic/páginas rotadas, respeto del foco en cajas de texto y escritura robusta en el portapapeles de Windows."
+  "version": "1.0.3",
+  "url": "https://github.com/mfcb89/pdfiu",
+  "notes": "PDFiu 1.0.3: comprobación semanal de actualizaciones con barra superior no bloqueante y aislamiento completo de Microsoft Store, arranque más rápido (pantalla inicial temprana, tema aplicado antes de crear widgets, iconos SVG según el escalado real de pantalla e importaciones diferidas) y soporte SSL con certifi en macOS."
 }

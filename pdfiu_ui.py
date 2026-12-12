@@ -12,8 +12,6 @@ from PySide6.QtWidgets import (
     QStyle, QStyledItemDelegate, QStyleOptionViewItem, QTextEdit, QVBoxLayout, QWidget,
 )
 
-from pdf_ops import HeaderRun
-
 
 ICON_PATH = Path(__file__).resolve().parent / "assets" / "fluent"
 BRAND_PATH = ICON_PATH.parent / "brand"
@@ -322,6 +320,90 @@ def startup_screen(credit):
 
 
 _active_theme = "light"
+_icon_dpr_tuple = None
+_icon_screen_app = None
+_icon_refresh_timer = None
+_icon_connected_screens = set()
+
+
+def _compute_icon_dprs():
+    dprs = {1.0}
+    if QGuiApplication.instance() is not None:
+        for screen in QGuiApplication.screens():
+            if screen is None:
+                continue
+            dpr = float(screen.devicePixelRatio())
+            if dpr > 0:
+                dprs.add(round(dpr, 4))
+    return tuple(sorted(dprs))
+
+
+def icon_dprs():
+    global _icon_dpr_tuple
+    if _icon_dpr_tuple is None:
+        _icon_dpr_tuple = _compute_icon_dprs()
+    return _icon_dpr_tuple
+
+
+def _reset_icon_screen_cache():
+    global _icon_dpr_tuple, _icon_screen_app, _icon_refresh_timer
+    _icon_dpr_tuple = None
+    _icon_screen_app = None
+    _icon_refresh_timer = None
+    _icon_connected_screens.clear()
+    _render_icon.cache_clear()
+
+
+def _refresh_icons_if_dpr_changed(application):
+    global _icon_dpr_tuple
+    new_dprs = _compute_icon_dprs()
+    if new_dprs != _icon_dpr_tuple:
+        _icon_dpr_tuple = new_dprs
+        if application is not None:
+            refresh_widget_icons(application)
+
+
+def _schedule_icon_refresh(*_):
+    if _icon_refresh_timer is not None:
+        try:
+            _icon_refresh_timer.start()
+        except RuntimeError:
+            pass
+
+
+def _connect_icon_screen(screen):
+    if screen is None:
+        return
+    screen_id = id(screen)
+    if screen_id in _icon_connected_screens:
+        return
+    _icon_connected_screens.add(screen_id)
+    screen.logicalDotsPerInchChanged.connect(_schedule_icon_refresh)
+    screen.destroyed.connect(lambda *_, sid=screen_id: _icon_connected_screens.discard(sid))
+
+
+def configure_icon_screens(application):
+    global _icon_dpr_tuple, _icon_screen_app, _icon_refresh_timer
+    if application is None:
+        return
+    if _icon_screen_app is not application:
+        _icon_screen_app = application
+        _icon_connected_screens.clear()
+        _icon_refresh_timer = QTimer(application)
+        _icon_refresh_timer.setSingleShot(True)
+        _icon_refresh_timer.setInterval(50)
+        _icon_refresh_timer.timeout.connect(lambda: _refresh_icons_if_dpr_changed(application))
+        application.screenAdded.connect(lambda screen: (_connect_icon_screen(screen), _schedule_icon_refresh()))
+        application.screenRemoved.connect(_schedule_icon_refresh)
+        application.destroyed.connect(lambda *_: _reset_icon_screen_cache())
+    for screen in QGuiApplication.screens():
+        _connect_icon_screen(screen)
+    new_dprs = _compute_icon_dprs()
+    if _icon_dpr_tuple is None:
+        _icon_dpr_tuple = new_dprs
+    elif new_dprs != _icon_dpr_tuple:
+        _icon_dpr_tuple = new_dprs
+        refresh_widget_icons(application)
 
 
 def icon_ink(primary=False):
@@ -331,7 +413,7 @@ def icon_ink(primary=False):
 
 
 @lru_cache(maxsize=320)
-def _render_icon(name, size, color, checked_color, disabled_color, filled_when_checked):
+def _render_icon(name, size, color, checked_color, disabled_color, filled_when_checked, dprs):
     stem = ICON_NAMES[name]
     sizes = sorted((16, 20, 24, 32), key=lambda grid: (abs(grid - size), -grid))
     regular = next(path for grid in sizes
@@ -345,7 +427,7 @@ def _render_icon(name, size, color, checked_color, disabled_color, filled_when_c
         source = source_file.read_bytes()
         for mode, tone in ((QIcon.Mode.Normal, ink), (QIcon.Mode.Disabled, disabled_color)):
             renderer = QSvgRenderer(QByteArray(source.replace(b"<svg ", f'<svg fill="{tone}" '.encode("ascii"), 1)))
-            for dpr in (1, 1.25, 1.5, 1.75, 2, 2.5, 3):
+            for dpr in dprs:
                 pixels = round(size * dpr)
                 pixmap = QPixmap(pixels, pixels)
                 pixmap.fill(Qt.GlobalColor.transparent)
@@ -364,7 +446,7 @@ def icon(name, size=16, color=None, *, filled_when_checked=False):
         ink = color
     checked_color = "#6ee7b7" if dark else "#236152"
     disabled_color = "#5a6878" if dark else "#8a979f"
-    return _render_icon(name, size, ink, checked_color, disabled_color, filled_when_checked)
+    return _render_icon(name, size, ink, checked_color, disabled_color, filled_when_checked, icon_dprs())
 
 
 class PanelRail(QFrame):
@@ -658,6 +740,8 @@ class HeaderEditor(QWidget):
     def formatted_lines(self):
         if not self.text.toPlainText().strip():
             raise ValueError(tr("Escribe el texto del encabezado o pie."))
+        from pdf_ops import HeaderRun
+
         lines = []
         paragraph = self.text.document().begin()
         while paragraph.isValid():
@@ -883,6 +967,8 @@ QFrame#formStrip { background: #edf4fb; border-bottom: 1px solid #dbe6f3; }
 QFrame#signatureStrip { background: #edf4fb; border-bottom: 1px solid #dbe6f3; }
 QFrame#signatureStrip QLabel { color: #19483f; font-weight: 600; }
 QFrame#tourStrip { background: #edf7f0; border-bottom: 1px solid #dbe4ed; }
+QFrame#updateStrip { background: #edf7f0; border-bottom: 1px solid #c5e0d4; }
+QFrame#updateStrip QLabel { color: #19483f; font-weight: 600; }
 QLabel#tourTitle { color: #19483f; font-weight: 700; }
 QFrame#welcomeOffer { background: transparent; border-top: 1px solid #dce6e1; }
 QFrame#shapePanel { background: #f6f8fc; border: 1px solid #e0e8e3; border-radius: 8px; }
@@ -1157,6 +1243,8 @@ QFrame#toolCategories { background: #161b22; border: 1px solid #2b3440; border-r
 QFrame#formStrip, QFrame#signatureStrip { background: #1b2a38; border-bottom: 1px solid #2b4257; }
 QFrame#signatureStrip QLabel { color: #7dd3fc; font-weight: 600; }
 QFrame#tourStrip { background: #172b26; border-bottom: 1px solid #26483e; }
+QFrame#updateStrip { background: #172b26; border-bottom: 1px solid #26483e; }
+QFrame#updateStrip QLabel { color: #8ff0d4; font-weight: 600; }
 QLabel#tourTitle { color: #6ee7b7; font-weight: 700; }
 QFrame#welcomeOffer { background: transparent; border-top: 1px solid #2b3440; }
 QFrame#shapePanel { background: #1d2530; border: 1px solid #2b3440; border-radius: 8px; }

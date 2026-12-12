@@ -25,7 +25,7 @@ Guía práctica de uso de **PDFiu**. Todas las operaciones se ejecutan en tu equ
 - **Preferencias.** En **Edición → Preferencias** puedes configurar:
   - Ajuste inicial de zoom (**Ajustar página** o **Ajustar ancho**).
   - Recordar la última carpeta usada al abrir o guardar.
-  - **Comprobar actualizaciones al iniciar** (desactivado por defecto; también puedes comprobar manualmente en **Ayuda → Buscar actualizaciones…**).
+  - **Comprobar actualizaciones al iniciar** (activado por defecto fuera de Microsoft Store, como máximo una vez por semana; puedes desactivarlo aquí o comprobar manualmente en **Ayuda → Buscar actualizaciones…**).
   - **Idioma de la interfaz** (idioma del sistema, Español o English; se aplica al reiniciar PDFiu).
   - **Favoritos:** crea tu panel personal desde la estrella **Favoritos → Personalizar…** o con clic derecho sobre cualquier herramienta.
 - **Recuperación y cancelación.** Tras un cierre inesperado, PDFiu ofrece reabrir las copias locales con cambios pendientes para guardarlas con un nombre nuevo. Las operaciones largas muestran un botón **Cancelar**; en lotes, los archivos ya guardados permanecen en la carpeta de salida.

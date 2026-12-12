@@ -2,20 +2,42 @@ from translations import tr
 
 from dataclasses import dataclass
 import json
+import math
 import re
 from pathlib import Path
+import ssl
+import sys
+import time
 from urllib.parse import urlsplit
-from urllib.request import HTTPRedirectHandler, Request, build_opener
+from urllib.request import HTTPRedirectHandler, HTTPSHandler, Request, build_opener
 
 
 APP_NAME = "PDFiu"
-APP_VERSION = "1.0.2"
+APP_VERSION = "1.0.3"
 STORE_ID = "9NK06R3SRRW3"
 STORE_PROTOCOL_URL = f"ms-windows-store://pdp/?productid={STORE_ID}"
 STORE_WEB_URL = f"https://apps.microsoft.com/detail/{STORE_ID}"
 DEFAULT_UPDATE_CHANNEL = "https://raw.githubusercontent.com/mfcb89/pdfiu/main/updates.json"
+UPDATE_CHECK_INTERVAL_SECONDS = 604800  # 7 days
 _VERSION_RE = re.compile(r"[0-9]{1,6}(?:\.[0-9]{1,6}){2}")
 _SHA256_RE = re.compile(r"[0-9a-fA-F]{64}")
+
+
+def update_check_due(last_checked, now=None):
+    if now is None:
+        now = time.time()
+    if (
+        isinstance(last_checked, bool)
+        or not isinstance(last_checked, (int, float))
+        or not math.isfinite(last_checked)
+        or last_checked <= 0
+    ):
+        return True
+    if isinstance(now, bool) or not isinstance(now, (int, float)) or not math.isfinite(now):
+        now = time.time()
+    if now < last_checked:
+        return True
+    return (now - last_checked) >= UPDATE_CHECK_INTERVAL_SECONDS
 
 
 def is_store_package():
@@ -82,8 +104,20 @@ class HttpsRedirects(HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
+def _ssl_context():
+    context = ssl.create_default_context()
+    if sys.platform == "darwin":
+        try:
+            import certifi
+        except ImportError:
+            pass
+        else:
+            context.load_verify_locations(cafile=certifi.where())
+    return context
+
+
 def latest_release(channel, current_version=APP_VERSION):
-    opener = build_opener(HttpsRedirects())
+    opener = build_opener(HTTPSHandler(context=_ssl_context()), HttpsRedirects())
     request = Request(
         https_url(channel),
         headers={

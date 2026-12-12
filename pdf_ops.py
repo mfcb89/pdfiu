@@ -19,9 +19,6 @@ from pypdf import PageObject, PdfReader, PdfWriter, Transformation, apply_config
 from pypdf.annotations import Ellipse, Highlight, Line, Polygon, Rectangle, Text
 from pypdf.errors import LimitReachedError, PdfReadError
 from pypdf.generic import ArrayObject, ContentStream, DecodedStreamObject, DictionaryObject, FloatObject, NameObject, NumberObject, RectangleObject, StreamObject, TextStringObject
-from reportlab.pdfbase.pdfmetrics import stringWidth
-from reportlab.pdfgen.canvas import Canvas
-from reportlab.lib.utils import ImageReader
 
 
 @contextmanager
@@ -1145,6 +1142,8 @@ def is_image_path(path):
 
 def images_to_pdf(sources, destination, progress):
     from PIL import Image, ImageOps, ImageSequence
+    from reportlab.lib.utils import ImageReader
+    from reportlab.pdfgen.canvas import Canvas
 
     with atomic_output(destination) as temporary:
         output = Canvas(str(temporary), pageCompression=1)
@@ -2306,6 +2305,9 @@ def load_stamp_image(stamp_path, *, remove_white=True):
 
 
 def add_signature_stamp(source, destination, page_index, box, stamp_path, *, remove_white=True):
+    from reportlab.lib.utils import ImageReader
+    from reportlab.pdfgen.canvas import Canvas
+
     reader = reader_for(source)
     check_editable(reader)
     writer = PdfWriter(clone_from=reader)
@@ -2332,6 +2334,8 @@ def add_signature_stamp(source, destination, page_index, box, stamp_path, *, rem
 
 def redact_copy(source, destination, page_boxes, progress):
     from PIL import ImageDraw
+    from reportlab.lib.utils import ImageReader
+    from reportlab.pdfgen.canvas import Canvas
 
     if not any(page_boxes.values()):
         raise ValueError(tr("Marca al menos una zona para censurar."))
@@ -2382,6 +2386,8 @@ def redact_searchable_copy(source, destination, page_boxes, tessdata, languages,
 
 
 def annotation_overlay(page, draw):
+    from reportlab.pdfgen.canvas import Canvas
+
     stream = BytesIO()
     canvas = Canvas(stream)
     draw(canvas)
@@ -2561,6 +2567,8 @@ def expand_header_line(line, variables):
 
 def add_header_footer(source, destination, indices, text, header, alignment, margin_x, margin_y, size,
                       display_name=None, start_number=None):
+    from reportlab.pdfbase.pdfmetrics import stringWidth
+
     reader = reader_for(source)
     check_editable(reader)
     writer = PdfWriter(clone_from=reader)
@@ -2915,6 +2923,7 @@ def workspace_batch_copies(entries, directory, suffix, process, progress, *, ext
 
 def ocr_document(source, destination, tessdata, languages, progress, *, indices=None):
     import csv
+    from reportlab.pdfbase.pdfmetrics import stringWidth
     import tesserocr
 
     reader = reader_for(source)

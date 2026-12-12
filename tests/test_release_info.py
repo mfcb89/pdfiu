@@ -1,4 +1,6 @@
 import json
+import math
+import subprocess
 import sys
 import unittest
 from pathlib import Path
@@ -91,6 +93,71 @@ class ReleaseInfoTests(unittest.TestCase):
         channel = release_info.update_channel()
         self.assertIsNotNone(channel)
         self.assertTrue(channel.startswith("https://"))
+
+    def test_update_check_interval_is_seven_days(self):
+        self.assertEqual(release_info.UPDATE_CHECK_INTERVAL_SECONDS, 604800)
+
+    def test_update_check_due_boundaries_and_invalid_inputs(self):
+        now = 2_000_000_000
+        interval = release_info.UPDATE_CHECK_INTERVAL_SECONDS
+        self.assertFalse(release_info.update_check_due(now - (interval - 1), now=now))
+        self.assertTrue(release_info.update_check_due(now - interval, now=now))
+        self.assertTrue(release_info.update_check_due(now - (interval + 1), now=now))
+        self.assertTrue(release_info.update_check_due(0, now=now))
+        self.assertTrue(release_info.update_check_due(-100, now=now))
+        self.assertTrue(release_info.update_check_due(None, now=now))
+        self.assertTrue(release_info.update_check_due(True, now=now))
+        self.assertTrue(release_info.update_check_due(False, now=now))
+        self.assertTrue(release_info.update_check_due("not-a-timestamp", now=now))
+        self.assertTrue(release_info.update_check_due(float("nan"), now=now))
+        self.assertTrue(release_info.update_check_due(float("inf"), now=now))
+        self.assertTrue(release_info.update_check_due(now + 3600, now=now))
+        self.assertTrue(math.isfinite(release_info.UPDATE_CHECK_INTERVAL_SECONDS))
+
+    def test_release_info_imports_without_pyside6(self):
+        script = (
+            "import sys, types; "
+            "sys.modules['PySide6'] = None; "
+            "sys.modules['translations'] = types.SimpleNamespace(tr=lambda s: s); "
+            "import release_info; "
+            "assert 'PySide6' not in sys.modules or sys.modules['PySide6'] is None; "
+            "assert release_info.UPDATE_CHECK_INTERVAL_SECONDS == 604800"
+        )
+        proc = subprocess.run(
+            [sys.executable, "-c", script],
+            cwd=str(ROOT),
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+
+    def test_ssl_context_loads_certifi_on_darwin_and_handles_missing(self):
+        fake_ctx = type("Ctx", (), {"load_verify_locations": lambda self, cafile=None: calls.append(cafile)})()
+        calls = []
+
+        with patch.object(release_info.sys, "platform", "darwin"), \
+             patch.object(release_info.ssl, "create_default_context", return_value=fake_ctx), \
+             patch.dict(sys.modules, {"certifi": type("M", (), {"where": staticmethod(lambda: "/tmp/cacert.pem")})()}):
+            ctx = release_info._ssl_context()
+        self.assertIs(ctx, fake_ctx)
+        self.assertEqual(calls, ["/tmp/cacert.pem"])
+
+        calls.clear()
+        with patch.object(release_info.sys, "platform", "darwin"), \
+             patch.object(release_info.ssl, "create_default_context", return_value=fake_ctx), \
+             patch.dict(sys.modules, {"certifi": None}):
+            ctx = release_info._ssl_context()
+        self.assertIs(ctx, fake_ctx)
+        self.assertEqual(calls, [])
+
+        calls.clear()
+        with patch.object(release_info.sys, "platform", "win32"), \
+             patch.object(release_info.ssl, "create_default_context", return_value=fake_ctx), \
+             patch.dict(sys.modules, {"certifi": type("M", (), {"where": staticmethod(lambda: "/tmp/cacert.pem")})()}):
+            ctx = release_info._ssl_context()
+        self.assertIs(ctx, fake_ctx)
+        self.assertEqual(calls, [])
 
 
 if __name__ == "__main__":

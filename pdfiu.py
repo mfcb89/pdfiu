@@ -11,14 +11,18 @@ from uuid import UUID, uuid4
 import base64
 import json
 import os
+import queue
 import sys
+import threading
 import time
 
-ROOT = Path(__file__).resolve().parent
-RUNTIME = Path(os.environ.get("PDFIU_RUNTIME", ROOT / "runtime"))
-WINDOWS_BUNDLE = sys.platform == "win32" and getattr(sys, "frozen", False)
-if (RUNTIME / "deps").is_dir():
-    sys.path.insert(0, str(RUNTIME / "deps"))
+from pdfiu_bootstrap import (
+    PDFiuApplication, ROOT, RUNTIME, WINDOWS_BUNDLE, bootstrap_application, create_preferences,
+    ensure_runtime_deps_on_path,
+)
+
+ensure_runtime_deps_on_path()
+_BOOTSTRAPPED = bootstrap_application(sys.argv) if __name__ == "__main__" else None
 
 from PySide6.QtCore import QEasingCurve, QEvent, QItemSelectionModel, QLocale, QMimeData, QPoint, QPointF, QPropertyAnimation, QRectF, QSettings, QSignalBlocker, QSize, Qt, QThread, QTimer, QUrl, Signal
 from PySide6.QtGui import QAction, QColor, QDesktopServices, QDrag, QIcon, QImage, QKeySequence, QPageSize, QPainterPath, QPen, QPixmap, QTextDocument, QTransform
@@ -39,17 +43,12 @@ from pdf_ops import (
     validate_signature_box, workspace_batch_copies,
 )
 from pdfiu_ui import ANNOTATION_CARD_ROLE, AnimatedStackedWidget, HeaderEditor, PageNavigator, PanelRail, SEARCH_EXCERPT_ROLE, STYLE, SearchResultDelegate, SlidingCategoryPanel, TourSpotlight, apply_theme, brand_icon, brand_pixmap, icon, signature_details_html, startup_screen, text_line_boxes
-from plan_tools import inspect_document, layer_list, layer_preview, measured_value, prepare_recipe
-from release_info import APP_NAME, APP_VERSION, STORE_PROTOCOL_URL, is_store_package, latest_release, update_channel
-from document_export import export_document, markdown_from_pdf
+from release_info import APP_NAME, APP_VERSION, STORE_PROTOCOL_URL, UPDATE_CHECK_INTERVAL_SECONDS, is_store_package, latest_release, update_check_due, update_channel
 from translations import current_language, initialize_language, tr
 from tool_help import tool_hint
 from search_query import SearchQuery, SearchSyntaxError
 from session_recovery import RecoveryJournal, discard_session, interrupted_sessions, retain_unrecovered
-from pdf_print import document_sizes, print_pages
-from pdf_print_dialog import PrintDialog
-from pdf_archive import PROFILES, archive_tools, export_archive
-from app_logging import log_directory, setup_logging
+from app_logging import log_directory
 from pdfiu_views import (
     BookmarkRows, ContinuousPageView, DocumentTabBar, Job, MEASURE_UNITS, PageCalibration, PageList, PageView,
     SEARCH_PAGE_COUNT_ROLE, WorkDocument, WorkspaceList, action_menu, as_qimage, button,
@@ -65,38 +64,20 @@ class PDFiu(QMainWindow):
     secondary_windows = set()
     compact_width = 1050
 
-    def __init__(self, *, show_startup=False):
+    def __init__(self, *, show_startup=False, preferences=None):
         super().__init__()
         self.setWindowTitle(APP_NAME)
         self.resize(1180, 830)
         self.setMinimumSize(870, 560)
         self.setAcceptDrops(True)
         if WINDOWS_BUNDLE:
-            local_data = Path(os.environ["LOCALAPPDATA"])
-            data = local_data / APP_NAME
+            data = Path(os.environ["LOCALAPPDATA"]) / APP_NAME
             scratch = data / "sesiones"
             scratch.mkdir(parents=True, exist_ok=True)
             self.temp = TemporaryDirectory(dir=scratch, prefix="pdfiu-", ignore_cleanup_errors=True)
-            preferences_file = data / "preferencias.ini"
-            self.preferences = QSettings(str(preferences_file), QSettings.Format.IniFormat)
-            legacy = local_data / "Folio PDF" / "preferencias.ini"
-            if not preferences_file.exists() and legacy.is_file():
-                old_preferences = QSettings(str(legacy), QSettings.Format.IniFormat)
-                for key in old_preferences.allKeys():
-                    self.preferences.setValue(key, old_preferences.value(key))
-                self.preferences.sync()
         else:
             self.temp = TemporaryDirectory(prefix="pdfiu-", ignore_cleanup_errors=True)
-            self.preferences = QSettings(
-                QSettings.Format.IniFormat, QSettings.Scope.UserScope, APP_NAME, APP_NAME
-            )
-            if not Path(self.preferences.fileName()).is_file():
-                old_preferences = QSettings(
-                    QSettings.Format.IniFormat, QSettings.Scope.UserScope, "Folio PDF", "Folio PDF"
-                )
-                for key in old_preferences.allKeys():
-                    self.preferences.setValue(key, old_preferences.value(key))
-                self.preferences.sync()
+        self.preferences = preferences if preferences is not None else create_preferences()
         self.scratch = Path(self.temp.name)
         self.document_views = {}
         self.recovery = RecoveryJournal(self.scratch)
@@ -116,7 +97,12 @@ class PDFiu(QMainWindow):
         self.current = 0
         self.coordinates = None
         self.job = None
-        self.update_job = None
+        self._pending_update_release = None
+        self._update_check_active = False
+        self._update_queue = None
+        self._update_poll_timer = QTimer(self)
+        self._update_poll_timer.setInterval(100)
+        self._update_poll_timer.timeout.connect(self._poll_update_check)
         self.search_job = False
         self.search_pending = None
         self.search_result_key = None
@@ -557,6 +543,7 @@ class PDFiu(QMainWindow):
         find_layout.addWidget(icon_button(tr("Cerrar búsqueda (Esc)"), "close", self.close_find_bar, size=26, glyph_size=16))
         self.find_bar.hide()
         viewer_layout.addWidget(self.find_bar)
+        viewer_layout.addWidget(self.build_update_strip())
 
         viewer_layout.addWidget(self.build_tour_strip())
         self.signature_strip = QFrame(objectName="signatureStrip")
@@ -1063,6 +1050,9 @@ class PDFiu(QMainWindow):
         if self.redaction_boxes:
             self.error(tr("Guarda y abre la copia censurada para imprimir con la censura aplicada."))
             return
+        from pdf_print import document_sizes, print_pages
+        from pdf_print_dialog import PrintDialog
+
         source, password = self.path, self.document_password
         try:
             sizes = document_sizes(source, self.document_reader, password)
@@ -1267,6 +1257,8 @@ class PDFiu(QMainWindow):
         if self.redaction_boxes:
             self.error(tr("Guarda primero la copia censurada para exportarla a PDF/A."))
             return
+        from pdf_archive import PROFILES, archive_tools, export_archive
+
         ghostscript, java, validator = archive_tools()
         ghostscript = self.preferences.value("pdfa/ghostscript", ghostscript or "")
         validator = self.preferences.value("pdfa/verapdf", str(validator or ""))
@@ -1414,9 +1406,15 @@ class PDFiu(QMainWindow):
         remember = QCheckBox(tr("Recordar la última carpeta"))
         remember.setChecked(self.preferences.value("archivos/recordar_carpeta", True, type=bool))
         layout.addRow(tr("Archivos"), remember)
-        auto_updates = QCheckBox(tr("Comprobar actualizaciones al iniciar"))
-        auto_updates.setChecked(self.preferences.value("actualizaciones/comprobar_al_iniciar", False, type=bool))
-        layout.addRow(tr("Actualizaciones"), auto_updates)
+        if is_store_package():
+            auto_updates = None
+            store_updates_note = QLabel(tr("Microsoft Store gestiona las actualizaciones."), objectName="muted")
+            store_updates_note.setWordWrap(True)
+            layout.addRow(tr("Actualizaciones"), store_updates_note)
+        else:
+            auto_updates = QCheckBox(tr("Comprobar actualizaciones al iniciar, como máximo una vez por semana"))
+            auto_updates.setChecked(self.preferences.value("actualizaciones/comprobar_al_iniciar", True, type=bool))
+            layout.addRow(tr("Actualizaciones"), auto_updates)
         theme = QComboBox()
         for text, code in ((tr("Tema del sistema"), "system"), (tr("Claro"), "light"), (tr("Oscuro"), "dark")):
             theme.addItem(text, code)
@@ -1443,7 +1441,8 @@ class PDFiu(QMainWindow):
         if dialog.exec():
             self.preferences.setValue("vista/ajuste_inicial", zoom.currentData())
             self.preferences.setValue("archivos/recordar_carpeta", remember.isChecked())
-            self.preferences.setValue("actualizaciones/comprobar_al_iniciar", auto_updates.isChecked())
+            if auto_updates is not None:
+                self.preferences.setValue("actualizaciones/comprobar_al_iniciar", auto_updates.isChecked())
             self.preferences.setValue("apariencia/tema", theme.currentData())
             self.preferences.setValue("idioma/interfaz", language.currentData())
             if QApplication.instance() is not None:
@@ -1597,19 +1596,82 @@ class PDFiu(QMainWindow):
         layout.addWidget(buttons)
         dialog.exec()
 
+    def build_update_strip(self):
+        self.update_strip = strip = QFrame(objectName="updateStrip")
+        row = QHBoxLayout(strip)
+        row.setContentsMargins(12, 6, 12, 6)
+        row.setSpacing(8)
+        self.update_strip_label = QLabel()
+        self.update_strip_label.setWordWrap(True)
+        self.update_strip_label.setTextFormat(Qt.TextFormat.PlainText)
+        row.addWidget(self.update_strip_label, 1)
+        self.update_download_btn = button("Abrir página de descarga", self._open_pending_update, primary=True)
+        self.update_skip_btn = button("Omitir esta versión", self._skip_pending_update)
+        self.update_dismiss_btn = button("Ahora no", self.dismiss_update_strip)
+        row.addWidget(self.update_download_btn)
+        row.addWidget(self.update_skip_btn)
+        row.addWidget(self.update_dismiss_btn)
+        strip.hide()
+        return strip
+
+    def show_update_strip(self, release):
+        self._pending_update_release = release
+        self.update_strip_label.setText(
+            tr("Ya está disponible {0} {1}. Tienes instalada la versión {2}.").format(
+                APP_NAME, release.version, APP_VERSION
+            )
+        )
+        self.update_strip.show()
+
+    def dismiss_update_strip(self):
+        self._pending_update_release = None
+        self.update_strip.hide()
+
+    def skip_update_release(self, release):
+        self.preferences.setValue("actualizaciones/version_omitida", release.version)
+        self.preferences.sync()
+        if self._pending_update_release is not None and self._pending_update_release.version == release.version:
+            self.dismiss_update_strip()
+
+    def _open_update_url(self, url):
+        if not QDesktopServices.openUrl(QUrl(url)):
+            QMessageBox.warning(self, tr("Actualizaciones"), tr("No se pudo abrir la página de descarga."))
+            return False
+        return True
+
+    def _open_pending_update(self):
+        if self._pending_update_release is not None:
+            self._open_update_url(self._pending_update_release.url)
+
+    def _skip_pending_update(self):
+        if self._pending_update_release is not None:
+            self.skip_update_release(self._pending_update_release)
+
+    def _set_update_check_active(self, active):
+        self._update_check_active = bool(active)
+        if hasattr(self, "menu_update"):
+            self.menu_update.setEnabled(self.job is None and not self._update_check_active)
+
     def schedule_update_check(self):
         if is_store_package():
             return
-        if not self.preferences.value("actualizaciones/comprobar_al_iniciar", False, type=bool):
+        if not self.preferences.value("actualizaciones/comprobar_al_iniciar", True, type=bool):
             return
-        last_checked = self.preferences.value("actualizaciones/ultima_comprobacion", 0, type=int)
-        if int(time.time()) - last_checked < 86400:
+        if self._update_check_active or self.job is not None:
+            return
+        last_checked = self.preferences.value("actualizaciones/ultima_comprobacion", 0)
+        try:
+            last_checked = int(last_checked)
+        except (TypeError, ValueError):
+            last_checked = 0
+        if not update_check_due(last_checked):
             return
         self.check_updates(silent=True)
 
     def show_update_dialog(self, release):
         dialog = QMessageBox(self)
         dialog.setWindowTitle(tr("Actualización disponible"))
+        dialog.setTextFormat(Qt.TextFormat.PlainText)
         dialog.setText(
             tr("Ya está disponible {0} {1}. Tienes instalada la versión {2}.").format(
                 APP_NAME, release.version, APP_VERSION
@@ -1628,10 +1690,35 @@ class PDFiu(QMainWindow):
         dialog.exec()
         clicked = dialog.clickedButton()
         if clicked == skip_release:
-            self.preferences.setValue("actualizaciones/version_omitida", release.version)
-            self.preferences.sync()
-        elif clicked == open_release and not QDesktopServices.openUrl(QUrl(release.url)):
-            QMessageBox.warning(self, tr("Actualizaciones"), tr("No se pudo abrir la página de descarga."))
+            self.skip_update_release(release)
+        elif clicked == open_release:
+            self._open_update_url(release.url)
+
+    def _poll_update_check(self):
+        result_queue = self._update_queue
+        if result_queue is None:
+            self._update_poll_timer.stop()
+            self._set_update_check_active(False)
+            return
+        try:
+            release, error = result_queue.get_nowait()
+        except queue.Empty:
+            return
+        self._update_poll_timer.stop()
+        self._update_queue = None
+        self._set_update_check_active(False)
+        if error is not None:
+            return
+        self.preferences.setValue("actualizaciones/ultima_comprobacion", int(time.time()))
+        self.preferences.sync()
+        if release is None:
+            self.dismiss_update_strip()
+            return
+        skipped = self.preferences.value("actualizaciones/version_omitida", "")
+        if skipped == release.version:
+            return
+        if self.isVisible():
+            self.show_update_strip(release)
 
     def check_updates(self, silent=False):
         if is_store_package():
@@ -1639,7 +1726,7 @@ class PDFiu(QMainWindow):
                 dialog = QMessageBox(self)
                 dialog.setWindowTitle(tr("Actualizaciones"))
                 dialog.setText(
-                    tr("Tienes {0} {1}. Las actualizaciones de esta versión se gestionan automáticamente desde Microsoft Store.").format(
+                    tr("Tienes {0} {1}. Microsoft Store gestiona las actualizaciones de esta versión.").format(
                         APP_NAME, APP_VERSION
                     )
                 )
@@ -1647,11 +1734,10 @@ class PDFiu(QMainWindow):
                 dialog.addButton(tr("Cerrar"), QMessageBox.ButtonRole.RejectRole)
                 dialog.exec()
                 if dialog.clickedButton() == open_store:
-                    QDesktopServices.openUrl(QUrl(STORE_PROTOCOL_URL))
+                    if not QDesktopServices.openUrl(QUrl(STORE_PROTOCOL_URL)):
+                        QMessageBox.warning(self, tr("Actualizaciones"), tr("No se pudo abrir Microsoft Store."))
             return
-        if not silent and self.job is not None:
-            return
-        if silent and self.update_job is not None:
+        if self._update_check_active or self.job is not None:
             return
         try:
             channel = update_channel()
@@ -1670,36 +1756,34 @@ class PDFiu(QMainWindow):
                 )
             return
 
+        if silent:
+            result_queue = queue.SimpleQueue()
+            self._update_queue = result_queue
+            self._set_update_check_active(True)
+
+            def worker():
+                try:
+                    result_queue.put((latest_release(channel), None))
+                except (OSError, ValueError) as error:
+                    result_queue.put((None, str(error)))
+                except Exception as error:
+                    result_queue.put((None, str(error)))
+
+            thread = threading.Thread(target=worker, name="pdfiu-update-check", daemon=True)
+            self._update_poll_timer.start()
+            try:
+                thread.start()
+            except Exception:
+                self._update_poll_timer.stop()
+                self._update_queue = None
+                self._set_update_check_active(False)
+            return
+
         def check(_):
             try:
                 return latest_release(channel), None
             except (OSError, ValueError) as error:
                 return None, str(error)
-
-        if silent:
-            def finish():
-                job = self.update_job
-                self.update_job = None
-                if job is None or job.failure or job.result is None:
-                    return
-                release, error = job.result
-                if error is not None:
-                    return
-                self.preferences.setValue("actualizaciones/ultima_comprobacion", int(time.time()))
-                self.preferences.sync()
-                if release is None:
-                    return
-                skipped = self.preferences.value("actualizaciones/version_omitida", "")
-                if skipped == release.version:
-                    return
-                if self.isVisible():
-                    self.show_update_dialog(release)
-
-            job = Job(check, None, self)
-            job.finished.connect(finish)
-            self.update_job = job
-            job.start()
-            return
 
         def show(result):
             release, error = result
@@ -1709,6 +1793,7 @@ class PDFiu(QMainWindow):
                 return
             self.preferences.setValue("actualizaciones/ultima_comprobacion", int(time.time()))
             self.preferences.sync()
+            self.dismiss_update_strip()
             if release is None:
                 QMessageBox.information(self, tr("Actualizaciones"), tr("Ya tienes la última versión ({0}).").format(APP_VERSION))
                 return
@@ -2775,7 +2860,7 @@ class PDFiu(QMainWindow):
         self.menu_open.setEnabled(active)
         self.menu_document_folder.setEnabled(active and has_document and bool(self.saved_path or self.protected_source))
         self.menu_reload.setEnabled(active and has_document and bool(self.saved_path or self.protected_source))
-        self.menu_update.setEnabled(active)
+        self.menu_update.setEnabled(active and not self._update_check_active)
         self.merge_btn.setEnabled(active)
         self.unlock_btn.setEnabled(active and self.path is not None)
         self.batch_btn.setEnabled(active)
@@ -3261,6 +3346,8 @@ class PDFiu(QMainWindow):
             self.note(tr("Marca al menos {0} puntos.").format(minimum))
             return
         key = self.measure_key()
+        from plan_tools import measured_value
+
         if kind == "calibrate":
             points = measured_value(self.measure_points, "distance", 1)
             reference = self.calibration_distance() if points > 0 else None
@@ -3483,6 +3570,8 @@ class PDFiu(QMainWindow):
     def inspect_pdf(self):
         if not self.path:
             return
+        from plan_tools import inspect_document
+
         source = self.path
         self.start_job(tr("Inspeccionando PDF…"), lambda progress: inspect_document(source, progress),
                        self.show_inspection, progress_label=tr("Inspeccionando página"))
@@ -3517,6 +3606,8 @@ class PDFiu(QMainWindow):
     def load_layer_panel(self):
         if self.layer_source == self.path:
             return
+        from plan_tools import layer_list
+
         with QSignalBlocker(self.layers_list):
             self.layers_list.clear()
             try:
@@ -3549,6 +3640,7 @@ class PDFiu(QMainWindow):
             return
         visible = [item.checkState() == Qt.CheckState.Checked for item in items]
         source, password, destination = self.path, self.document_password, self.scratch_path()
+        from plan_tools import layer_preview
 
         def generate(_):
             layer_preview(source, destination, visible, password=password)
@@ -4846,6 +4938,7 @@ class PDFiu(QMainWindow):
         if not folder:
             return
         model = ("spa+eng", "spa", "eng")[language.currentIndex()]
+        from plan_tools import prepare_recipe
 
         def done(paths):
             for path in paths:
@@ -5941,6 +6034,8 @@ class PDFiu(QMainWindow):
         if kind == "png" and not batch:
             self.save_png()
             return
+        from document_export import export_document, markdown_from_pdf
+
         self.view.finish_inline()
         format_name = {"docx": "Word", "xlsx": "Excel", "csv": "CSV", "md": "Markdown", "txt": tr("texto"), "png": "PNG"}[kind]
         current_page = self.current
@@ -6828,10 +6923,9 @@ class PDFiu(QMainWindow):
             self.view.scroll_render.stop()
             self.thumbnail_timer.stop()
             self.view.close_pdfium_document()
-            if self.update_job is not None:
-                self.update_job.quit()
-                self.update_job.wait(500)
-                self.update_job = None
+            self._update_poll_timer.stop()
+            self._update_queue = None
+            self._set_update_check_active(False)
             for key in list(self.document_views):
                 self.close_secondary_views(key)
             self.temp.cleanup()
@@ -6854,67 +6948,15 @@ def read_explorer_selection(token):
     return [str(path) for path in paths]
 
 
-class PDFiuApplication(QApplication):
-    """Handle macOS Finder 'Open With' / double-click FileOpen events safely."""
-
-    def __init__(self, argv):
-        super().__init__(argv)
-        self._window = None
-        self._pending_files = []
-
-    def attach_window(self, window):
-        self._window = window
-        pending, self._pending_files = self._pending_files, []
-        for path in pending:
-            self._open_file(path)
-
-    def _open_file(self, path):
-        if self._window is None:
-            self._pending_files.append(path)
-            return
-        suffix = Path(path).suffix.lower()
-        if suffix == ".pdf":
-            self._window.open_path(path)
-            self._window.raise_()
-            self._window.activateWindow()
-        elif is_image_path(path):
-            self._window.open_input_paths([path])
-            self._window.raise_()
-            self._window.activateWindow()
-
-    def event(self, event):
-        if event.type() == QEvent.Type.FileOpen:
-            path = event.file()
-            if path:
-                self._open_file(path)
-                return True
-        return super().event(event)
-
-
-def main():
-    setup_logging(APP_NAME, APP_VERSION)
-    if WINDOWS_BUNDLE:
-        import ctypes
-        from ctypes import wintypes
-
-        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
-        create_mutex = kernel.CreateMutexW
-        create_mutex.argtypes = (ctypes.c_void_p, wintypes.BOOL, wintypes.LPCWSTR)
-        create_mutex.restype = wintypes.HANDLE
-        # Inno Setup shares this mutex with older installations.
-        if not create_mutex(None, False, r"Local\PDFiu.Setup.AA1A6AE8"):
-            raise ctypes.WinError(ctypes.get_last_error())
-
-    application = PDFiuApplication(sys.argv)
-    application.setApplicationName(APP_NAME)
-    application.setApplicationVersion(APP_VERSION)
-    application.setWindowIcon(brand_icon())
-    application.setStyle("Fusion")
-    window = PDFiu(show_startup=True)
-    apply_theme(application, window.preferences.value("apariencia/tema", "system"))
+def main(bootstrapped=None):
+    if bootstrapped is None:
+        application, preferences, splash = bootstrap_application(sys.argv)
+    else:
+        application, preferences, splash = bootstrapped
+    window = PDFiu(show_startup=False, preferences=preferences)
     window.show()
-    window.startup.finish(window)
-    window.startup = None
+    if splash is not None:
+        splash.finish(window)
     application.attach_window(window)
     QTimer.singleShot(0, window, window.recover_interrupted_work)
     QTimer.singleShot(3000, window, window.schedule_update_check)
@@ -6936,4 +6978,4 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(main(_BOOTSTRAPPED))
