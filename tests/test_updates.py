@@ -85,7 +85,11 @@ class WeeklyUpdatesTests(unittest.TestCase):
                 warnings = []
 
                 def fake_msg_exec(msg_box):
-                    self.assertIn("Microsoft Store gestiona las actualizaciones de esta versión", msg_box.text())
+                    self.assertTrue(
+                        "Microsoft Store gestiona las actualizaciones de esta versión" in msg_box.text()
+                        or "Microsoft Store manages updates for this version" in msg_box.text(),
+                        msg_box.text(),
+                    )
                     open_btn = next(b for b in msg_box.buttons() if "Microsoft Store" in b.text())
                     msg_box.clickedButton = lambda: open_btn
                     return 0
@@ -106,7 +110,7 @@ class WeeklyUpdatesTests(unittest.TestCase):
                 def fake_prefs_exec(dialog):
                     checkboxes = [
                         cb for cb in dialog.findChildren(QCheckBox)
-                        if "actualizaciones" in cb.text().lower()
+                        if "actualizaciones" in cb.text().lower() or "updates" in cb.text().lower()
                     ]
                     self.assertEqual(checkboxes, [])
                     labels = [
