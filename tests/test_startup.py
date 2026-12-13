@@ -12,6 +12,9 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 HAS_PYSIDE6 = importlib.util.find_spec("PySide6") is not None
+HAS_PDF_DEPS = HAS_PYSIDE6 and all(
+    importlib.util.find_spec(m) is not None for m in ("pypdf", "pypdfium2")
+)
 
 
 class StartupOptimizationTests(unittest.TestCase):
@@ -36,6 +39,7 @@ class StartupOptimizationTests(unittest.TestCase):
         )
         self.assertEqual(proc.returncode, 0, proc.stderr or proc.stdout)
 
+    @unittest.skipUnless(HAS_PYSIDE6, "PySide6 not installed in this environment")
     def test_bootstrap_and_ui_do_not_import_pdf_stack(self):
         forbidden = ("pdf_ops", "pypdf", "pypdfium2", "reportlab")
         self._run_import_probe("pdfiu_ui", forbidden)
@@ -48,6 +52,7 @@ class StartupOptimizationTests(unittest.TestCase):
                 ),
             )
 
+    @unittest.skipUnless(HAS_PDF_DEPS, "PySide6 or PDF dependencies not installed in this environment")
     def test_pdf_ops_does_not_import_reportlab_on_import(self):
         self._run_import_probe("pdf_ops", ("reportlab",))
 
@@ -76,6 +81,7 @@ class StartupOptimizationTests(unittest.TestCase):
             self.assertEqual(lines[0][0].text, "Cabecera de prueba")
         finally:
             editor.close()
+            editor.deleteLater()
 
         with TemporaryDirectory() as tmp:
             img_path = Path(tmp) / "sample.png"
@@ -134,6 +140,7 @@ class StartupOptimizationTests(unittest.TestCase):
     @unittest.skipUnless(HAS_PYSIDE6, "PySide6 not installed in this environment")
     def test_dark_theme_before_window_construction_renders_dark_icons_in_one_pass(self):
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PySide6.QtCore import QEvent
         from PySide6.QtWidgets import QApplication
         import pdfiu
         import pdfiu_ui
@@ -149,6 +156,9 @@ class StartupOptimizationTests(unittest.TestCase):
                     self.assertEqual(pdfiu_ui.icon_ink(), "#dce6f2")
                 finally:
                     window.close()
+                    window.deleteLater()
+                    app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+                    app.processEvents()
         finally:
             pdfiu_ui.apply_theme(app, "light")
 
@@ -169,7 +179,7 @@ class StartupOptimizationTests(unittest.TestCase):
         pdfiu_bootstrap._windows_setup_mutex = None
         try:
             with patch.object(pdfiu_bootstrap, "WINDOWS_BUNDLE", False), \
-                 patch.object(ctypes, "WinDLL", side_effect=AssertionError("WinDLL should not be called")):
+                 patch.object(ctypes, "WinDLL", side_effect=AssertionError("WinDLL should not be called"), create=True):
                 self.assertIsNone(pdfiu_bootstrap.acquire_windows_setup_mutex())
         finally:
             pdfiu_bootstrap._windows_setup_mutex = prev_mutex
@@ -179,7 +189,7 @@ class StartupOptimizationTests(unittest.TestCase):
             self.assertEqual(app_logging.log_directory("PDFiu"), expected)
 
         with patch.object(pdfiu_views.sys, "platform", "darwin"), \
-             patch.object(ctypes, "WinDLL", side_effect=AssertionError("WinDLL should not be called")):
+             patch.object(ctypes, "WinDLL", side_effect=AssertionError("WinDLL should not be called"), create=True):
             pdfiu_views.set_clipboard_text("Hola macOS")
             self.assertEqual(app.clipboard().text(), "Hola macOS")
 

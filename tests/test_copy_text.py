@@ -99,10 +99,14 @@ class CopyTextStressTests(unittest.TestCase):
         return win
 
     def _close_window(self, win):
+        from PySide6.QtCore import QEvent
+
         win.dirty = False
         win.view.close_pdfium_document()
         win.close_all_documents()
         win.close()
+        win.deleteLater()
+        self.app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
         self.app.processEvents()
 
     def _copy_all_page(self, win, page_index=0):
@@ -662,6 +666,7 @@ class CopyTextStressTests(unittest.TestCase):
                 self.assertEqual(self.app.clipboard().text(), "Texto PDF seleccionado")
                 sec_view.close_pdfium_document()
                 sec_window.close()
+                sec_window.deleteLater()
                 win.view.close_pdfium_document()
             finally:
                 self._close_window(win)

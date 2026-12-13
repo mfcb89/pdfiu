@@ -15,6 +15,7 @@ HAS_PYSIDE6 = importlib.util.find_spec("PySide6") is not None
 class UiSmokeTests(unittest.TestCase):
     def test_main_window_initializes_themes_and_command_palette(self):
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PySide6.QtCore import QEvent
         from PySide6.QtWidgets import QApplication
         import pdfiu
 
@@ -30,6 +31,9 @@ class UiSmokeTests(unittest.TestCase):
             window.filter_bookmarks("")
         finally:
             window.close()
+            window.deleteLater()
+            app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+            app.processEvents()
 
     def test_page_grid_accepts_drops_and_reorders_items(self):
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -141,7 +145,7 @@ class UiSmokeTests(unittest.TestCase):
         from pathlib import Path
         from tempfile import TemporaryDirectory
         from PIL import Image, ImageDraw
-        from PySide6.QtCore import QRectF
+        from PySide6.QtCore import QEvent, QRectF
         from PySide6.QtWidgets import QApplication
         import pdfiu
         from pdf_ops import blank_pdf
@@ -170,6 +174,9 @@ class UiSmokeTests(unittest.TestCase):
             window.dirty = False
             window.view.close_pdfium_document()
             window.close()
+            window.deleteLater()
+            app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+            app.processEvents()
 
     def test_macos_info_plist_registers_pdf_document_type(self):
         import plistlib
@@ -245,7 +252,7 @@ class UiSmokeTests(unittest.TestCase):
     def test_word_line_shift_select_all_escape_and_search_prefill(self):
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
         from tempfile import TemporaryDirectory
-        from PySide6.QtCore import QPointF
+        from PySide6.QtCore import QEvent, QPointF
         from PySide6.QtWidgets import QApplication
         from reportlab.pdfgen.canvas import Canvas
         import pdfiu
@@ -304,6 +311,9 @@ class UiSmokeTests(unittest.TestCase):
             window.dirty = False
             window.view.close_pdfium_document()
             window.close()
+            window.deleteLater()
+            app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+            app.processEvents()
 
     def test_shortcuts_dialog_builds_and_filters(self):
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -364,6 +374,7 @@ class UiSmokeTests(unittest.TestCase):
             ArrayObject, DecodedStreamObject, DictionaryObject,
             NameObject, NumberObject, RectangleObject, TextStringObject,
         )
+        from PySide6.QtCore import QEvent
         from PySide6.QtWidgets import QApplication, QComboBox, QLineEdit
         import pdfiu
 
@@ -493,6 +504,9 @@ class UiSmokeTests(unittest.TestCase):
                 window.dirty = False
                 window.view.close_pdfium_document()
                 window.close()
+                window.deleteLater()
+                app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+                app.processEvents()
 
 
 if __name__ == "__main__":
