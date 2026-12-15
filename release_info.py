@@ -13,7 +13,7 @@ from urllib.request import HTTPRedirectHandler, HTTPSHandler, Request, build_ope
 
 
 APP_NAME = "PDFiu"
-APP_VERSION = "1.0.3"
+APP_VERSION = "1.0.4"
 STORE_ID = "9NK06R3SRRW3"
 STORE_PROTOCOL_URL = f"ms-windows-store://pdp/?productid={STORE_ID}"
 STORE_WEB_URL = f"https://apps.microsoft.com/detail/{STORE_ID}"

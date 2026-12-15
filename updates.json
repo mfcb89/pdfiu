@@ -1,5 +1,5 @@
 {
-  "version": "1.0.3",
+  "version": "1.0.4",
   "url": "https://github.com/mfcb89/pdfiu",
-  "notes": "PDFiu 1.0.3: comprobación semanal de actualizaciones con barra superior no bloqueante y aislamiento completo de Microsoft Store, arranque más rápido (pantalla inicial temprana, tema aplicado antes de crear widgets, iconos SVG según el escalado real de pantalla e importaciones diferidas) y soporte SSL con certifi en macOS."
+  "notes": "PDFiu 1.0.4: soporte para firmar PDFs con secciones de referencias cruzadas híbridas (/XRefStm) tanto en una página como en múltiples páginas y lotes, normalizando documentos sin firmar para validación estricta y preservando las firmas existentes al contrafirmar."
 }

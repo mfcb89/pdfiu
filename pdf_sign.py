@@ -22,13 +22,14 @@ from pyhanko.pdf_utils.layout import BoxConstraints
 from pyhanko.pdf_utils.metadata.model import VENDOR
 from pyhanko.pdf_utils.reader import PdfFileReader
 from pyhanko.pdf_utils.text import TextBoxStyle
+from pyhanko.pdf_utils.writer import copy_into_new_writer
 from pyhanko.sign import fields, signers
 from pyhanko.stamp import TextStamp, TextStampStyle
 from pyhanko_certvalidator.registry import SimpleCertificateStore
 
 from pypdf import PdfWriter
 from pypdf.errors import PdfReadError
-from pdf_ops import atomic_output, has_signed_fields, reader_for, validate_signature_box
+from pdf_ops import atomic_output, pdf_has_signatures, reader_for, validate_signature_box
 
 
 _IDENTIFIERS = (
@@ -344,6 +345,52 @@ def sign_pages(source, destination, positions, signer, progress):
         current.replace(destination)
 
 
+def _normalize_with_pyhanko(pdf_reader, target):
+    """Copy a parsed PDF into a fresh non-hybrid pyHanko writer."""
+    normalized = copy_into_new_writer(pdf_reader)
+    if pdf_reader.input_version > normalized.output_version:
+        normalized.output_version = pdf_reader.input_version
+    normalized.write(target)
+
+
+def _open_incremental_writer(src, reader, repaired):
+    """Open an incremental writer, normalizing unsigned hybrid or strict-failing PDFs."""
+    already_signed = pdf_has_signatures(reader)
+    try:
+        writer = IncrementalPdfFileWriter(src)
+    except PdfStrictReadError as error:
+        if already_signed:
+            raise ValueError(tr("La tabla de referencias de este PDF firmado necesita reparación. Usa el original sin firmar.")) from error
+        repaired.seek(0)
+        repaired.truncate(0)
+        PdfWriter(clone_from=reader).write(repaired)
+        repaired.seek(0)
+        return IncrementalPdfFileWriter(repaired)
+
+    if not writer.prev.xrefs.hybrid_xrefs_present:
+        return writer
+
+    already_signed = already_signed or bool(writer.prev.embedded_signatures)
+    if not already_signed:
+        for normalize in (
+            lambda target: _normalize_with_pyhanko(writer.prev, target),
+            lambda target: PdfWriter(clone_from=reader).write(target),
+        ):
+            try:
+                repaired.seek(0)
+                repaired.truncate(0)
+                normalize(repaired)
+                repaired.seek(0)
+                clean_writer = IncrementalPdfFileWriter(repaired)
+                if not clean_writer.prev.xrefs.hybrid_xrefs_present:
+                    return clean_writer
+            except Exception:
+                continue
+
+    src.seek(0)
+    return IncrementalPdfFileWriter(src, strict=False)
+
+
 def sign_with(source, destination, page, box, signer):
     if Path(source).resolve() == Path(destination).resolve():
         raise ValueError(tr("Guarda la firma en un PDF distinto del original."))
@@ -372,16 +419,8 @@ def sign_with(source, destination, page, box, signer):
     pdf_signer = signers.PdfSigner(metadata, signer, stamp_style=appearance, new_field_spec=field)
     with atomic_output(destination) as temporary:
         with open(source, "rb") as src, temporary.open("wb") as output, TemporaryFile() as repaired:
-            try:
-                writer = IncrementalPdfFileWriter(src)
-            except PdfStrictReadError as error:
-                if "free xref with next generation 0" not in str(error):
-                    raise
-                if has_signed_fields(reader.get_fields() or {}):
-                    raise ValueError(tr("La tabla de referencias de este PDF firmado necesita reparación. Usa el original sin firmar.")) from error
-                PdfWriter(clone_from=reader).write(repaired)
-                repaired.seek(0)
-                writer = IncrementalPdfFileWriter(repaired)
+            writer = _open_incremental_writer(src, reader, repaired)
+            strict_output = writer.prev.strict
             if archival and "/Info" in writer.trailer:
                 info = DictionaryObject(dict(writer.trailer["/Info"]))
                 # pyHanko writes its own producer to XMP. Keep both representations equivalent.
@@ -389,7 +428,7 @@ def sign_with(source, destination, page, box, signer):
                 writer.set_info(info)
             pdf_signer.sign_pdf(writer, output=output)
         with temporary.open("rb") as stream:
-            signatures = PdfFileReader(stream).embedded_signatures
+            signatures = PdfFileReader(stream, strict=strict_output).embedded_signatures
             if not any(signature.field_name == name for signature in signatures):
                 raise ValueError(tr("La firma no apareció en el PDF de salida."))
 
