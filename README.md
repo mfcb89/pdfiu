@@ -7,15 +7,15 @@
 ![Versión 1.0.5](https://img.shields.io/badge/version-1.0.5-2f7d6d?style=flat-square)
 ![Licencia MIT](https://img.shields.io/badge/license-MIT-182a3d?style=flat-square)
 ![Windows x64](https://img.shields.io/badge/Windows-x64-294459?style=flat-square)
-![100% local](https://img.shields.io/badge/privacidad-100%25%20local%20%C2%B7%20sin%20cuenta-317f72?style=flat-square)
+![Local por defecto](https://img.shields.io/badge/privacidad-local%20por%20defecto%20%C2%B7%20sin%20cuenta-317f72?style=flat-square)
 
-Lector y editor de PDF de código abierto creado por **mfcb89**, pensado como alternativa ligera y 100% local a los lectores propietarios pesados. Abre, organiza, edita, firma, mide planos y convierte documentos desde una aplicación de escritorio sin cuentas, sin nube y sin telemetría. La interfaz (con tema claro y oscuro) y la visita guiada están disponibles en español e inglés.
+Lector y editor de PDF de código abierto creado por **mfcb89**, pensado como alternativa ligera y local a los lectores propietarios pesados. Abre, organiza, edita, firma, mide planos y convierte documentos desde una aplicación de escritorio sin cuentas, sin nube y sin telemetría. La interfaz (con tema claro y oscuro) y la visita guiada están disponibles en español e inglés.
 
 ![PDFiu en español con el documento de bienvenida, miniaturas y herramientas](docs/pdfiu-es.png)
 
 ## Por qué PDFiu
 
-- **100 % local, sin nube y sin cuenta:** tus PDF se procesan únicamente en tu equipo, salvo que actives las funciones opcionales de IA con tu propia clave. Desbloqueo, censura irreversible, firma digital, OCR y compresión funcionan sin subir archivos a ninguna web y sin límites diarios de tareas.
+- **Local, sin cuenta y sin telemetría:** tus PDF se procesan únicamente en tu equipo, salvo que actives las funciones opcionales de IA con tu propia clave. Desbloqueo, censura irreversible, firma digital, OCR y compresión funcionan sin subir archivos a ninguna web y sin límites diarios de tareas.
 - **Pago único tras 15 días de prueba completa:** sin suscripciones mensuales, sin popups de *upgrade* y sin funciones esenciales bloqueadas.
 - **Todo en una app ligera (~92 MB):** estima antes de comprimir si vas a ahorrar peso y compáralo al 100 %, firma con certificado (individual o en lote) o con firma visual (`PNG`/`JPG`/`PDF`), compara dos PDF visualmente (documentos, imágenes o planos), aplica OCR sin conexión y exporta a Word, Excel y Markdown.
 - **Código abierto sostenible:** el código fuente es público bajo licencia MIT y puedes compilarlo gratis en tu equipo. La versión oficial en Microsoft Store financia el desarrollo y las actualizaciones.

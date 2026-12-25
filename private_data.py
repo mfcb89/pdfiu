@@ -54,7 +54,7 @@ PATTERNS = tuple((kind, re.compile(rf"(?<!\w)(?:{pattern})(?!\w)"), valid) for k
 ))
 
 
-def find_private_data(text, extra=()):
+def find_private_data(text, extra=(), patterns=PATTERNS):
     """Return the findings in reading order. `extra` holds (kind, literal value) pairs to locate as well."""
     taken = []
     literals = (
@@ -62,7 +62,7 @@ def find_private_data(text, extra=()):
         # Longest first, so "Ana López Gil" is not split by a shorter "Ana López".
         for kind, value in sorted(extra, key=lambda item: -len(item[1])) if value.strip()
     )
-    for kind, pattern, valid in PATTERNS:
+    for kind, pattern, valid in patterns:
         for hit in pattern.finditer(text):
             start, end = hit.span()
             if (valid is None or valid(hit.group())) and all(end <= item.start or start >= item.end for item in taken):

@@ -232,6 +232,21 @@ class PrivateDataWindowTests(ServiceCase):
             middle = image.getpixel((round((x1 + x2) / 2 * width / 400), round((400 - (y1 + y2) / 2) * height / 400)))
         self.assertTrue(all(channel < 40 for channel in middle[:3]), middle)
 
+    def test_one_text_is_marked_everywhere_and_a_click_removes_one_mark(self):
+        from PySide6.QtCore import QPointF, QRectF
+
+        with patch.object(self.pdfiu.QInputDialog, "getText", return_value=("ana prueba", True)), \
+                patch.object(self.pdfiu.PrivateDataDialog, "exec", lambda dialog: dialog.DialogCode.Accepted):
+            self.window.find_text_to_redact()
+            self.wait()
+        self.assertEqual({page: len(boxes) for page, boxes in self.window.redaction_boxes.items()}, {0: 1, 1: 1})
+        x1, y1, x2, y2 = self.window.redaction_boxes[0][0]
+        self.window.handle_rectangle(QRectF(QPointF(1, 1), QPointF(1, 1)))
+        self.assertEqual(len(self.window.redaction_boxes[0]), 1)
+        point = QPointF(*self.window.coordinates.device((x1 + x2) / 2, (y1 + y2) / 2))
+        self.window.handle_rectangle(QRectF(point, point))
+        self.assertEqual(list(self.window.redaction_boxes), [1])
+
     def test_cancelled_review_marks_nothing(self):
         with patch.object(self.pdfiu.PrivateDataDialog, "exec", lambda dialog: dialog.DialogCode.Rejected):
             self.window.find_private_data()
@@ -261,7 +276,7 @@ class PrivateDataWindowTests(ServiceCase):
         with patch("pdfiu_ai.load_key", lambda provider: keys.get(provider, "")), \
                 patch("pdfiu_ai.save_key", keys.__setitem__):
             self.assertIsNone(stored_ai_config(self.preferences))
-            dialog = AISettingsDialog(self.preferences)
+            dialog = AISettingsDialog(self.preferences, self.window)
             dialog.provider.setCurrentIndex(dialog.provider.findData("openrouter"))
             dialog.key.setText(" clave-secreta ")
             dialog.model.setEditText("uno/modelo")

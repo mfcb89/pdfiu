@@ -254,6 +254,7 @@ class PDFiu(QMainWindow):
         redact = action_menu("Censurar datos", (
             (tr("Buscar datos privados…"), self.find_private_data),
             (tr("Buscar datos privados con IA…"), lambda: self.find_private_data(use_ai=True)),
+            (tr("Censurar un texto en todo el documento…"), self.find_text_to_redact),
             (tr("Marcar zonas para censurar"), self.start_redaction),
             (tr("Quitar marcas de esta página"), self.clear_redaction_page),
             (tr("Guardar copia censurada…"), self.save_redaction),
@@ -5411,9 +5412,11 @@ class PDFiu(QMainWindow):
 
     def handle_rectangle(self, rect):
         if self.view.mode == "redact":
-            if rect.width() > 1 and rect.height() > 1:
+            if rect.width() > 3 or rect.height() > 3:
                 box = self.coordinates.box(rect.left(), rect.top(), rect.right(), rect.bottom())
                 self.redaction_boxes.setdefault(self.current, []).append(box)
+            else:
+                self.remove_redaction_mark(rect.center())
             self.refresh_redaction_marks()
         elif self.view.mode == "signature-stamp":
             self.stamp_rect(rect)
@@ -5454,16 +5457,31 @@ class PDFiu(QMainWindow):
         except Exception as error:
             self.error(error)
 
+    def remove_redaction_mark(self, point):
+        x, y = self.coordinates.at(point.x(), point.y())
+        boxes = self.redaction_boxes.get(self.current, [])
+        for position in reversed(range(len(boxes))):
+            left, bottom, right, top = boxes[position]
+            if left <= x <= right and bottom <= y <= top:
+                del boxes[position]
+                if not boxes:
+                    del self.redaction_boxes[self.current]
+                self.note(tr("Marca quitada."))
+                return
+
     def start_redaction(self):
         if not self.path or self.job is not None:
             return
         self.clear_mode()
         self.view.set_mode("redact")
         self.refresh_redaction_marks()
-        self.note(tr("Pulsa Esc para dejar de marcar zonas."))
+        self.note(tr("Arrastra para marcar una zona y haz clic en una marca para quitarla. Pulsa Esc para terminar."))
 
     def configure_ai(self):
-        return AISettingsDialog(self.preferences, self).exec() == QDialog.DialogCode.Accepted
+        dialog = AISettingsDialog(self.preferences, self)
+        accepted = dialog.exec() == QDialog.DialogCode.Accepted
+        dialog.deleteLater()  # Do not keep the key in a hidden field.
+        return accepted
 
     def ai_config(self):
         try:
@@ -5497,6 +5515,20 @@ class PDFiu(QMainWindow):
 
         self.start_job(tr("Buscando datos privados…"), process, lambda result: self.review_private_data(*result), cancellable=True)
 
+    def find_text_to_redact(self):
+        if not self.path or self.job is not None:
+            return
+        text, accepted = QInputDialog.getText(
+            self, tr("Censurar un texto"), tr("Nombre o texto que quieres censurar en todo el documento"),
+            text=" ".join(self.view.copied_text.split())[:160])
+        if not accepted or not text.strip():
+            return
+        source, password = self.path, self.document_password
+        self.start_job(
+            tr("Buscando el texto…"),
+            lambda progress: (*locate_private_data(source, progress, extra=[("other", text)], patterns=(), password=password), []),
+            lambda result: self.review_private_data(*result), cancellable=True)
+
     def review_private_data(self, matches, unread, missing):
         notices = [*self.unread_notice(unread)]
         if missing:
@@ -5504,8 +5536,8 @@ class PDFiu(QMainWindow):
                 ", ".join(missing[:12]) + ("…" if len(missing) > 12 else "")))
         if not matches:
             QMessageBox.information(self, tr("Buscar datos privados"), "\n\n".join((
-                tr("No se han encontrado datos privados. Revisa el documento igualmente antes de compartirlo."), *notices)))
-            self.note(tr("No se han encontrado datos privados."))
+                tr("No se ha encontrado nada. Revisa el documento igualmente antes de compartirlo."), *notices)))
+            self.note(tr("No se ha encontrado nada para censurar."))
             return
         dialog = PrivateDataDialog(matches, notices, self.goto, self)
         if dialog.exec() != QDialog.DialogCode.Accepted:

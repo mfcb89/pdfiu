@@ -1,4 +1,4 @@
-from private_data import find_private_data
+from private_data import PATTERNS, find_private_data
 from translations import tr
 from search_query import SearchQuery
 
@@ -445,7 +445,7 @@ def pages_text(path, indices, progress, *, password=None):
     return result
 
 
-def locate_private_data(path, progress, *, extra=(), password=None):
+def locate_private_data(path, progress, *, extra=(), patterns=PATTERNS, password=None):
     """Return the private data found and the pages without text, which nobody has checked."""
     matches, unread = [], []
     with pdfium_reader(path, password=password) as document:
@@ -457,7 +457,7 @@ def locate_private_data(path, progress, *, extra=(), password=None):
                     unread.append(index)
                     continue
                 utf16 = len(text.encode("utf-16-le")) != len(text) * 2
-                for finding in find_private_data(text, extra):
+                for finding in find_private_data(text, extra, patterns):
                     located = search_character_range(content, text, finding.start, finding.end, utf16)
                     boxes = []
                     for position in range(content.count_rects(*located) if located else 0):

@@ -7,6 +7,7 @@ El formato se basa en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/
 
 ### Añadido / Added
 - **Buscar datos privados** (Proteger → Censurar datos): localiza DNI, NIE, CIF, IBAN, tarjetas, Seguridad Social, teléfonos, correos y matrículas sin conexión. Revisas la lista y PDFiu marca las zonas para censurar.
+- **Censurar un texto en todo el documento:** marca un nombre en todas las páginas donde aparece. Un clic sobre una marca la quita.
 - **Buscar datos privados con IA** y **Resumir con IA**, opcionales, con el servicio que configures: OpenAI, OpenRouter, NVIDIA, OpenCode Zen, Ollama o cualquier otro compatible. La clave se guarda en el almacén de credenciales del sistema.
 
 ## [1.0.5] - 2026-12-25

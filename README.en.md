@@ -7,15 +7,15 @@
 ![Version 1.0.5](https://img.shields.io/badge/version-1.0.5-2f7d6d?style=flat-square)
 ![MIT License](https://img.shields.io/badge/license-MIT-182a3d?style=flat-square)
 ![Windows x64](https://img.shields.io/badge/Windows-x64-294459?style=flat-square)
-![100% Local](https://img.shields.io/badge/privacy-100%25%20local%20%C2%B7%20no%20account-317f72?style=flat-square)
+![Local by default](https://img.shields.io/badge/privacy-local%20by%20default%20%C2%B7%20no%20account-317f72?style=flat-square)
 
-An open-source PDF reader and editor created by **mfcb89**, built as a lightweight, 100% local alternative to heavy proprietary PDF readers. Open, organize, edit, sign, measure drawings, and convert documents from a desktop app with no account, no cloud, and no telemetry. The interface (with light and dark themes) and guided tour are available in Spanish and English.
+An open-source PDF reader and editor created by **mfcb89**, built as a lightweight, local alternative to heavy proprietary PDF readers. Open, organize, edit, sign, measure drawings, and convert documents from a desktop app with no account, no cloud, and no telemetry. The interface (with light and dark themes) and guided tour are available in Spanish and English.
 
 ![PDFiu in English showing the welcome document, thumbnails, and tools](docs/pdfiu-en.png)
 
 ## Why PDFiu
 
-- **100% local, zero cloud, no account:** your PDFs never leave your computer unless you turn on the optional AI features with your own key. Unlocking, irreversible redaction, digital & visual signing, offline OCR, and compression run locally with no daily task limits.
+- **Local, no account, no telemetry:** your PDFs never leave your computer unless you turn on the optional AI features with your own key. Unlocking, irreversible redaction, digital & visual signing, offline OCR, and compression run locally with no daily task limits.
 - **One-time purchase after a 15-day full trial:** no monthly subscriptions, no upgrade popups, and no paywalled everyday features.
 - **Complete lightweight toolkit (~92 MB):** estimate compression savings before saving and compare side by side at 100%, sign with certificates (single or batch) or visual `PNG`/`JPG`/`PDF` signatures, compare two PDFs visually (documents, images, or drawings), run unlimited offline OCR, and export to Word, Excel, and Markdown.
 - **Sustainable open source:** the full source code is public under the MIT License and can be built and run for free. The official Microsoft Store package funds ongoing development and updates.
