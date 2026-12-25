@@ -3,16 +3,24 @@
 Todos los cambios relevantes de PDFiu se documentan en este archivo.
 El formato se basa en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y el proyecto usa versionado semántico (`MAJOR.MINOR.PATCH`).
 
-## [Sin publicar] / [Unreleased]
+## [1.1.0] - 2026-12-25
 
 ### Añadido / Added
 - **Detectar datos privados automáticamente** (en Proteger → Censurar datos y en el panel de búsqueda): localiza sin conexión 21 tipos de datos y 96 clases por país, idioma o documento. Una sola ventana agrupa cada dato con las veces que sale, muestra cada aparición en su página y recuerda los tipos que no quieres censurar. También encuentra las formas abreviadas de un nombre, lee las páginas escaneadas y permite añadir un texto que falte.
 - **Comprobación de la copia censurada:** al guardarla, PDFiu busca los textos marcados y avisa si alguno aún se puede leer.
 - **Censurar un texto en todo el documento:** marca un nombre en todas las páginas donde aparece. Un clic sobre una marca la quita.
-- **Resumir con IA** y ayuda de la IA al buscar datos privados, opcionales, con el servicio que configures: OpenAI, OpenRouter, NVIDIA, OpenCode Zen, Ollama o cualquier otro compatible. La clave se guarda en el almacén de credenciales del sistema.
+- **Resumir con IA** en un panel junto al documento, con enlaces a cada página, y ayuda de la IA al buscar datos privados. Son opcionales y funcionan con el servicio que configures: OpenAI, OpenRouter, NVIDIA, OpenCode Zen, Ollama o cualquier otro compatible. La clave se guarda en el almacén de credenciales del sistema.
+- **Novedades:** tras una actualización importante, PDFiu enseña una vez lo nuevo en tarjetas con capturas. También está en Ayuda → Novedades….
+- Tutorial para usar la IA sin internet con Ollama, enlazado desde Configurar IA.
+- **Aviso de texto oculto** al resumir: PDFiu indica si el PDF contiene texto que no se ve en la página y que podría manipular la respuesta de la IA.
+
+### Cambiado / Changed
+- Al guardar una copia (censurada, protegida, comprimida, firmada, PDF/A, impresa o con páginas extraídas), PDFiu la abre en su pestaña y lo indica con un cartel durante unos segundos.
+- «Preparar copia para compartir» pasa a llamarse **Guardar copia para enviar**. La documentación decía que quitaba los metadatos, pero nunca lo hizo: guarda una copia igual y la deja en el portapapeles.
 
 ### Corregido / Fixed
 - **Seguridad:** la copia censurada elimina la copia oculta del texto que llevan algunos PDF, como los burofaxes de Correos. Antes seguía dentro del archivo y otros lectores la dibujaban como manchas en el margen.
+- La búsqueda de datos privados reconoce las direcciones españolas partidas entre dos líneas, como «Calle del / Almendro, 14».
 - Buscar y copiar ya no devuelven dos veces el texto de esos PDF.
 
 ## [1.0.5] - 2026-12-25

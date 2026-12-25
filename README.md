@@ -4,7 +4,7 @@
 
 **Español** · [English](README.en.md)
 
-![Versión 1.0.5](https://img.shields.io/badge/version-1.0.5-2f7d6d?style=flat-square)
+![Versión 1.1.0](https://img.shields.io/badge/version-1.1.0-2f7d6d?style=flat-square)
 ![Licencia MIT](https://img.shields.io/badge/license-MIT-182a3d?style=flat-square)
 ![Windows x64](https://img.shields.io/badge/Windows-x64-294459?style=flat-square)
 ![Local por defecto](https://img.shields.io/badge/privacidad-local%20por%20defecto%20%C2%B7%20sin%20cuenta-317f72?style=flat-square)
@@ -39,7 +39,7 @@ Lector y editor de PDF de código abierto creado por **mfcb89**, pensado como al
 | **Comprimir PDF** | **3 niveles rápidos** (*Baja*, *Recomendada* y *Extrema*) más **Opciones avanzadas**: **estima antes si realmente vas a ahorrar peso**, comprime imágenes `RGB`, `ICCBased`, `CMYK`, `JPEG2000` y transparencias (`SMask`), paso a escala de grises, limpieza de datos privados/miniaturas/metadatos y **comparación visual al 100 %** antes de guardar. |
 | **Editar y anotar** | Editar texto compatible, añadir texto nuevo, rellenar y fijar formularios **AcroForm**, encabezados, pies y numeración de páginas; resaltados, subrayados, notas, formas y panel de anotaciones con filtros. |
 | **Firmar (certificado y visual)** | Firma digital **PAdES (RSA y ECDSA)** individual o **múltiple en lote** con certificados de Windows (FNMT/DNIe) o `.pfx`/`.p12`, **firma visual desde `PNG`, `JPG`, `WebP` o `PDF`** con eliminación automática de fondo blanco, y explorador de firmas en tarjetas con verificación de integridad. |
-| **Proteger y privacidad** | **Desbloquear PDF sin suscripciones ni nube**, cifrar copias con contraseña **AES-256**, **censura irreversible real** (borra el contenido subyacente, con OCR opcional), **búsqueda de datos privados** (DNI, IBAN, teléfonos…) y **preparar copia para compartir** sin metadatos. |
+| **Proteger y privacidad** | **Desbloquear PDF sin suscripciones ni nube**, cifrar copias con contraseña **AES-256**, **censura irreversible real** (borra el contenido subyacente, con OCR opcional), y **detección automática de datos privados** (DNI, IBAN, teléfonos…). |
 | **OCR y exportación** | **OCR local sin conexión ni límites** en español e inglés (Tesseract). Exportar a **Word (`.docx`)**, **Excel (`.xlsx`)**, **CSV**, **Markdown (`.md`)** con vista previa, **TXT**, **PNG**, **PDF/A** y **copiar página como imagen** (`Ctrl+Shift+C`). |
 | **Comparar PDF, planos e impresión** | **Compara dos PDF visualmente** (documentos, imágenes o planos) en paralelo, superpuestos o resaltando diferencias en color; calibra escalas `1:N` y mide distancias, perímetros y superficies. Impresión con vista previa, tamaño real, mosaico y folleto. |
 

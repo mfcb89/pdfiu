@@ -54,6 +54,12 @@ class PatternTests(unittest.TestCase):
             with self.subTest(text):
                 self.assertEqual(self.found(text), [])
 
+    def test_address_split_between_lines(self):
+        for text in ("Calle del\nAlmendro, 14, 2.º A", "Avenida de la\nLibertad, 8", "Calle Antonio de\r\nNebrija, 22"):
+            with self.subTest(text):
+                self.assertEqual(self.found(f"con domicilio en {text}."), [("address", text)])
+        self.assertEqual(self.found("Se cierra la avenida de la\nEl plazo es de 30 días."), [])
+
     def test_every_variant_finds_its_own_example(self):
         self.assertEqual({code for code, _, _ in (*NUMBERS, *NAMES)}, {variant.code for variant in VARIANTS})
         self.assertLessEqual({variant.kind for variant in VARIANTS}, set(KIND_LABELS))
@@ -94,7 +100,13 @@ class PatternTests(unittest.TestCase):
         self.assertIn("de la Torre Gil", short_names("María del Carmen de la Torre Gil"))
         self.assertNotIn("María del Carmen", short_names("María del Carmen de la Torre Gil"))
         self.assertEqual({value for _, value, _ in known_values("Ejemplo Obras, S. L. y 12345678Z", {"organization", "id"})},
-                         {"Ejemplo Obras", "12345678", "12.345.678"})
+                         {"Ejemplo Obras, S. L.", "Ejemplo Obras", "12345678Z", "12345678", "12.345.678"})
+
+    def test_a_number_found_once_is_found_without_its_label(self):
+        text = "Finca registral n.º 23.589 de Elche. Local 23.589/BIS, por 23.589,50 € y 123.589."
+        found = find_private_data(text, known_values(text))
+        self.assertEqual([item.start for item in found if text[item.start:item.end].startswith("23.589")],
+                         [text.index("23.589 de"), text.index("23.589/BIS")])
 
     def test_ignores_ordinary_numbers(self):
         for text in ("Total 1.234.567,89 €", "25/12/2026", "Ref. 4111 1111 1111 1112", "Artículo 1234", "página 612", "2026-12-25 10:30"):

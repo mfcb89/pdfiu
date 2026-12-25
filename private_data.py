@@ -170,8 +170,9 @@ _STREET = (r"(?:(?i:C/|C\.|(?:calle|cl|callejón|avda\.?|avenida|av\.?|plaza|pza
            r"rúa|rambla|bulevar|cuesta|travesía|trav\.|partida|pda\.?|ptda\.?|urbanización|urb\.?|polígono(?:[ ]industrial)?|pol\.(?:[ ]?ind\.)?|glorieta|"
            r"pasaje|vía|barrio)(?!\w)))")
 _STREET_WORD = r"(?:[A-ZÀ-ÖØ-Þ][\wªº·'’-]*\.?)"
-_STREET_NAME = (rf"(?:(?i:de{_SPACE}las?|de{_SPACE}los|del|dels|de|do|da|la|el|las|los|les){_SPACE}){{0,2}}(?:{_STREET_WORD}|\d{{1,2}}[ºo]?{_SPACE}de{_SPACE}{_STREET_WORD})"
-                rf"(?:{_GAP_LINE}(?:(?i:de{_SPACE}las?|de{_SPACE}los|del|de|y|i|la|el){_SPACE})?{_STREET_WORD}){{0,5}}")
+# The line can end anywhere inside the name, as in "Calle del\nAlmendro, 14". The number after it keeps this safe.
+_STREET_NAME = (rf"(?:(?i:de{_GAP_LINE}las?|de{_GAP_LINE}los|del|dels|de|do|da|la|el|las|los|les){_GAP_LINE}){{0,2}}(?:{_STREET_WORD}|\d{{1,2}}[ºo]?{_GAP_LINE}de{_GAP_LINE}{_STREET_WORD})"
+                rf"(?:{_GAP_LINE}(?:(?i:de{_GAP_LINE}las?|de{_GAP_LINE}los|del|de|y|i|la|el){_GAP_LINE})?{_STREET_WORD}){{0,5}}")
 _NUMBER = (r"(?:(?i:s/n)|(?i:km\.?|kilómetro)[ ]?\d{1,3}(?:[.,]\d{1,3})?|(?i:parcela|nave|polígono)[ ]\d{1,4}|"
            r"(?:(?i:n\.?[ºo°]|no|núm\.?|número)[ .:]{0,2})?\d{1,4}(?:[ ]?(?i:bis))?)(?!\d)")
 _FLOOR = (r"(?:[ ,\u00a0\r\n-]{1,4}(?:\d{1,2}[ ]?\.?[ºª°]|(?i:piso|planta|puerta|pta\.?|escalera|esc\.?|bloque|blq\.?|portal|bajo|ático|"
@@ -315,6 +316,7 @@ def folded(text):
 
 
 _GIVEN_NAMES = {folded(name) for name in [*FIRST_NAMES, *(name for parts in _PEOPLE.values() for name in parts[2].split())]}
+_WORDS = {"person", "organization", "address"}
 _JOINING = set("de del la las los y i e da do dos das di du des van von der el al".split())
 _LEGAL_FORM = re.compile(r",?\s+(?:S\.?\s?[A-Za-z]{1,3}\b|S\.|C\.?\s?B\.?|Sociedad\b|SOCIEDAD\b|Ltd|Ltda|Lda|Limited|LLC|LLP|Inc|Corp|PLC|GmbH|AG|KG|SARL|EURL|SCI|B\.V|N\.V).*$", re.DOTALL)
 
@@ -348,17 +350,18 @@ def short_names(name):
 def known_values(text, kinds=None):
     """Return (kind, value, code) for what is written in full here and may be shortened on another page."""
     codes, result = codes_of(kinds), set()
-    for item in find_private_data(text, kinds=codes & {code for code in codes if _kind(code) in ("person", "organization", "id", "address")}):
+    for item in find_private_data(text, kinds=codes):
         value = " ".join(text[item.start:item.end].split())
-        forms = set()
+        # A number found as "finca 23.589" is the same one where the page only says "23.589/BIS". Shorter ones are too common.
+        forms = {value} if sum(map(str.isalnum, value)) > 4 else set()
         if item.kind == "person" and len(value.split()) > 1:
-            forms = {value} | short_names(value)
+            forms |= {value} | short_names(value)
         elif item.kind == "organization":
-            forms = {_LEGAL_FORM.sub("", value)}
+            forms.add(_LEGAL_FORM.sub("", value))
         elif item.code == "id:dni" and len(digits(value)) == 8:
             number = digits(value)
-            forms = {number, f"{number[:2]}.{number[2:5]}.{number[5:]}"}
-        result |= {(item.kind, form, item.code) for form in forms if item.kind == "id" or len(form.split()) > 1}
+            forms |= {number, f"{number[:2]}.{number[2:5]}.{number[5:]}"}
+        result |= {(item.kind, form, item.code) for form in forms if item.kind not in _WORDS or len(form.split()) > 1}
     return result
 
 
@@ -384,7 +387,7 @@ def find_private_data(text, extra=(), kinds=None):
 
     def add(kind, pattern, code="", where=text, capital=False):
         for start, end in map(_span, pattern.finditer(where)):
-            if capital and not text[start].isupper():
+            if capital and text[start].islower():
                 continue
             # An address can contain a phone already found. Only skip what is completely covered.
             if any(item.start <= start and end <= item.end for item in taken):
@@ -408,7 +411,9 @@ def find_private_data(text, extra=(), kinds=None):
     for kind, value, *code in sorted(extra, key=lambda item: -len(item[1])):
         words = folded(value).split()
         if words and present.issuperset(re.findall(r"\w+", " ".join(words))):
-            pattern = re.compile(r"(?<!\w)" + r"\s+".join(map(re.escape, words)) + r"(?!\w)")
+            # "23.589" is not the start of "23.589,50".
+            limits = (r"(?<!\w)(?<!\d[.,])", r"(?!\w|[.,]\d)") if code else (r"(?<!\w)", r"(?!\w)")
+            pattern = re.compile(limits[0] + r"\s+".join(map(re.escape, words)) + limits[1])
             # "Casado Bueno" is a person, "casado bueno" is not.
-            add(kind, pattern, *code, where=plain, capital=bool(code) and kind != "id")
+            add(kind, pattern, *code, where=plain, capital=bool(code) and kind in _WORDS)
     return sorted(taken, key=lambda item: item.start)

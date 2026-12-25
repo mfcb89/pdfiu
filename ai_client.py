@@ -175,7 +175,8 @@ def complete(config, payload):
     """Post to the chat endpoint. Free services often answer that they are busy, so insist twice."""
     for pause in (2, 6, None):
         try:
-            return request_json(config, "/chat/completions", {"model": config.model, **payload})
+            # A model on the user's own computer may need minutes to load and answer.
+            return request_json(config, "/chat/completions", {"model": config.model, **payload}, 600 if config.local else 90)
         except AIError as error:
             if not error.retry or pause is None:
                 raise

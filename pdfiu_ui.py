@@ -969,6 +969,10 @@ QFrame#formStrip { background: #edf4fb; border-bottom: 1px solid #dbe6f3; }
 QFrame#signatureStrip { background: #edf4fb; border-bottom: 1px solid #dbe6f3; }
 QFrame#signatureStrip QLabel { color: #19483f; font-weight: 600; }
 QFrame#tourStrip { background: #edf7f0; border-bottom: 1px solid #dbe4ed; }
+QFrame#newsCard { background: #fff; border: 1px solid #dce6e1; border-radius: 16px; }
+QLabel#newsVersion { background: #e3f2ea; color: #236152; border-radius: 9px; padding: 3px 10px; font-size: 11px; font-weight: 700; }
+QLabel#newsTitle { color: #182a3d; font-size: 23px; font-weight: 700; }
+QLabel#newsText { color: #516472; font-size: 14px; }
 QFrame#updateStrip { background: #edf7f0; border-bottom: 1px solid #c5e0d4; }
 QFrame#updateStrip QLabel { color: #19483f; font-weight: 600; }
 QLabel#tourTitle { color: #19483f; font-weight: 700; }
@@ -984,6 +988,9 @@ QLabel#fileState { color: #8f662e; font-size: 12px; }
 QFrame#redactionStrip { background: #fff6e6; border-bottom: 1px solid #e5cc9e; }
 QFrame#redactionStrip QLabel { color: #6b4414; background: transparent; }
 QLabel#muted { color: #516472; }
+QFrame#toast { background: #19483f; border: 1px solid #2f7d6d; border-radius: 12px; }
+QLabel#toastTitle { color: #fff; font-size: 14px; font-weight: 650; }
+QLabel#toastDetail { color: #dcf1e8; }
 QLabel#hiddenText { color: #6b4300; background: #fff3d6; padding: 8px 10px; border-radius: 6px; }
 QTextBrowser#signatureDetails { background: #fff; border: 1px solid #dce6e1; border-radius: 8px; }
 QLabel#panelLabel { color: #516472; font-size: 12px; font-weight: 600; }
@@ -1251,6 +1258,10 @@ QFrame#toolCategories { background: #161b22; border: 1px solid #2b3440; border-r
 QFrame#formStrip, QFrame#signatureStrip { background: #1b2a38; border-bottom: 1px solid #2b4257; }
 QFrame#signatureStrip QLabel { color: #7dd3fc; font-weight: 600; }
 QFrame#tourStrip { background: #172b26; border-bottom: 1px solid #26483e; }
+QFrame#newsCard { background: #1c222b; border: 1px solid #344050; border-radius: 16px; }
+QLabel#newsVersion { background: #19312d; color: #6ee7b7; border-radius: 9px; padding: 3px 10px; font-size: 11px; font-weight: 700; }
+QLabel#newsTitle { color: #f1f5f9; font-size: 23px; font-weight: 700; }
+QLabel#newsText { color: #a9b8c9; font-size: 14px; }
 QFrame#updateStrip { background: #172b26; border-bottom: 1px solid #26483e; }
 QFrame#updateStrip QLabel { color: #8ff0d4; font-weight: 600; }
 QLabel#tourTitle { color: #6ee7b7; font-weight: 700; }
@@ -1266,6 +1277,9 @@ QLabel#fileState { color: #fbbf24; font-size: 12px; }
 QFrame#redactionStrip { background: #332614; border-bottom: 1px solid #6b4c1d; }
 QFrame#redactionStrip QLabel { color: #fde68a; background: transparent; }
 QLabel#muted { color: #8b9bb0; }
+QFrame#toast { background: #1f5a4e; border: 1px solid #3fa88f; border-radius: 12px; }
+QLabel#toastTitle { color: #fff; font-size: 14px; font-weight: 650; }
+QLabel#toastDetail { color: #dcf1e8; }
 QLabel#hiddenText { color: #f5d48a; background: #3a2e12; padding: 8px 10px; border-radius: 6px; }
 QTextBrowser#signatureDetails { background: #161b22; border: 1px solid #2b3440; border-radius: 8px; color: #e6edf3; }
 QLabel#panelLabel { color: #9fb0c4; font-size: 12px; font-weight: 600; }

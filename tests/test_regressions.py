@@ -5,7 +5,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
@@ -273,11 +273,63 @@ class WindowRegressionTests(unittest.TestCase):
             self.window.delete_comment()
         self.assertFalse(self.window.document_reader.pages[0].get("/Annots"))
 
+    def test_a_finished_copy_opens_in_its_own_tab_with_a_notice(self):
+        window, copy = self.window, self.folder / "copy.pdf"
+        window.new_work_document(text_pdf(self.folder / "a.pdf", 3))
+        for pages in (3, 2):
+            window.open_copy(text_pdf(copy, pages), "Saved", page=1)
+            self.pump()
+            self.assertEqual([window.doc_tabs.tabText(index) for index in range(window.doc_tabs.count())], ["a.pdf", "copy.pdf"])
+            self.assertEqual((window.path.name, window.current, len(window.document_reader.pages)), ("copy.pdf", 1, pages))
+            window.doc_tabs.setCurrentIndex(0)
+            self.pump()
+        self.assertFalse(window.toast.isHidden())
+        self.assertIn("copy.pdf", window.toast_detail.text())
+        window.toast_timer.setInterval(20)
+        window.show_toast("Saved", "copy.pdf")
+        self.pump()
+        self.assertTrue(window.toast.isHidden())
+
     def test_open_file_can_be_replaced(self):
         path = text_pdf(self.folder / "a.pdf", 1)
         self.window.new_work_document(path)
         self.pump()
         os.replace(text_pdf(self.folder / "export.pdf", 2), path)
+
+    def test_news_appear_once_after_an_update(self):
+        window, dialogs = self.window, []
+        with patch.object(self.pdfiu, "NewsCards", side_effect=lambda news, parent: dialogs.append(news) or Mock()):
+            self.assertFalse(window.show_news_after_update(first_run=True))
+            self.preferences.remove("ayuda/novedades_vistas")
+            self.assertTrue(window.show_news_after_update(first_run=False))
+            self.assertFalse(window.show_news_after_update(first_run=False))
+            self.assertEqual([[version for version, _ in news] for news in dialogs], [["1.1.0"]])
+            # With a document open, offer them without covering it.
+            window.new_work_document(text_pdf(self.folder / "a.pdf", 1))
+            self.preferences.setValue("ayuda/novedades_vistas", "1.0.5")
+            self.assertTrue(window.show_news_after_update(first_run=False))
+            self.assertFalse(window.news_strip.isHidden())
+            self.assertEqual(len(dialogs), 1)
+
+    def test_news_cards_have_their_pictures_and_move(self):
+        from whats_new import NewsCards, picture_path, releases
+
+        for version, cards in releases():
+            for name, _, _ in cards:
+                for language in ("es", "en"):
+                    for theme in ("light", "dark"):
+                        self.assertTrue(picture_path(version, name, language, theme).is_file(), (name, language, theme))
+        dialog = NewsCards(releases()[:1], self.window)
+        dialog.open()
+        titles = [dialog.title.text()]
+        for _ in dialog.cards[1:]:
+            dialog.next.click()
+            titles.append(dialog.title.text())
+            self.assertFalse(dialog.picture.current.isNull())
+        self.assertEqual(titles, [title for _, _, title, _ in dialog.cards])
+        self.assertTrue(dialog.isVisible())
+        dialog.next.click()
+        self.assertFalse(dialog.isVisible())
 
     def test_default_reader_prompt_appears_once_a_week(self):
         window = self.window

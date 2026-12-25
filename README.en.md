@@ -4,7 +4,7 @@
 
 [Español](README.md) · **English**
 
-![Version 1.0.5](https://img.shields.io/badge/version-1.0.5-2f7d6d?style=flat-square)
+![Version 1.1.0](https://img.shields.io/badge/version-1.1.0-2f7d6d?style=flat-square)
 ![MIT License](https://img.shields.io/badge/license-MIT-182a3d?style=flat-square)
 ![Windows x64](https://img.shields.io/badge/Windows-x64-294459?style=flat-square)
 ![Local by default](https://img.shields.io/badge/privacy-local%20by%20default%20%C2%B7%20no%20account-317f72?style=flat-square)
@@ -39,7 +39,7 @@ An open-source PDF reader and editor created by **mfcb89**, built as a lightweig
 | **Compress PDF** | **3 simple presets** (*Low*, *Recommended*, *Extreme*) plus **Advanced options**: **estimate beforehand whether you'll save space**, compress `RGB`, `ICCBased`, `CMYK`, `JPEG2000`, and transparent (`SMask`) images, optional grayscale conversion, bloat/thumbnail/metadata cleanup, and **100% side-by-side visual comparison** before saving. |
 | **Edit & annotate** | Edit supported text, add new text, fill and flatten **AcroForm** fields, headers, footers, and page numbering; highlights, underlines, sticky notes, shapes, and filterable annotations panel. |
 | **Sign (certificate & visual)** | **PAdES (RSA & ECDSA)** single or **batch signing** with Windows certificates or `.pfx`/`.p12` files, **visual signatures from `PNG`, `JPG`, `WebP`, or `PDF`** with automatic white-background removal, and card-based signature explorer with integrity verification. |
-| **Protect & privacy** | **Offline PDF unlock without subscriptions**, **AES-256** password protection, **true irreversible redaction** (removes underlying content with optional OCR), **private data search** (Spanish IDs, IBAN, phone numbers…), and **clean metadata-free copy for sharing**. |
+| **Protect & privacy** | **Offline PDF unlock without subscriptions**, **AES-256** password protection, **true irreversible redaction** (removes underlying content with optional OCR), and **automatic private data detection** (Spanish IDs, IBAN, phone numbers…). |
 | **Offline OCR & export** | **Unlimited offline OCR** in English and Spanish (Tesseract). Export to **Word (`.docx`)**, **Excel (`.xlsx`)**, **CSV**, **Markdown (`.md`)** with preview, **TXT**, **PNG**, **PDF/A**, and **copy page as image** (`Ctrl+Shift+C`). |
 | **Compare PDFs, drawings & print** | **Compare two PDFs visually** (documents, images, or drawings) side by side, overlaid, or with color-coded diffs; calibrate `1:N` scales and measure lengths, perimeters, and areas. Print preview with actual size, tiled sheets, and booklets. |
 

@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (
 from ai_client import AIConfig, PROVIDERS, SUGGESTED_MODELS, list_models, load_key, save_key, service_url
 from pdfiu_views import as_qimage, button
 from private_data_catalog import DEFAULT_CODES, KIND_LABELS, KINDS, VARIANTS
-from translations import tr
+from translations import current_language, tr
 
 
 KIND_ROLE = Qt.ItemDataRole.UserRole + 1
@@ -76,6 +76,9 @@ class AISettingsDialog(QDialog):
                            "La clave se guarda en el almacén de credenciales del sistema."), objectName="muted")
         notice.setWordWrap(True)
         layout.addRow(notice)
+        self.ollama_help = QLabel(f'<a href="https://mfcb89.github.io/pdfiu/guide.html?lang={current_language()}#ollama">' + tr("Cómo usar Ollama paso a paso") + "</a>")
+        self.ollama_help.setOpenExternalLinks(True)
+        layout.addRow(self.ollama_help)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
         buttons.button(QDialogButtonBox.StandardButton.Save).setText(tr("Guardar"))
         buttons.button(QDialogButtonBox.StandardButton.Cancel).setText(tr("Cancelar"))
@@ -95,6 +98,7 @@ class AISettingsDialog(QDialog):
         code = self.provider.currentData()
         self.url.setText(PROVIDERS[code][1])
         self.url.setReadOnly(code not in ("ollama", "custom"))
+        self.ollama_help.setVisible(code == "ollama")
         self.model.clear()
         self.model.setEditText(SUGGESTED_MODELS.get(code, ""))
         try:

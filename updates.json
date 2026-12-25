@@ -1,5 +1,5 @@
 {
-  "version": "1.0.5",
+  "version": "1.1.0",
   "url": "https://github.com/mfcb89/pdfiu",
-  "notes": "PDFiu 1.0.5: la copia censurada ya no puede conservar imágenes de la página original (conviene repetir las censuras hechas con versiones anteriores sobre PDF con imágenes). Además: aviso semanal opcional para usar PDFiu como lector predeterminado, zoom más rápido en planos grandes y correcciones en doble página, firmas, formularios y pestañas."
+  "notes": "PDFiu 1.1.0: detecta automáticamente datos privados para censurarlos y comprueba la copia, resume documentos con el proveedor de IA que elijas (opcional) y abre en su pestaña cada copia que guardas. La censura también elimina la copia oculta del texto de algunos PDF, como los burofaxes de Correos: conviene repetir las hechas con versiones anteriores."
 }

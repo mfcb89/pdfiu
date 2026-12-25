@@ -200,21 +200,22 @@
         <li><a href="#ocr"><span data-lang="es">8. OCR local y exportación</span><span data-lang="en">8. Offline OCR &amp; export</span></a></li>
         <li><a href="#planos"><span data-lang="es">9. Planos, escalas y comparar</span><span data-lang="en">9. Drawings, scale &amp; compare</span></a></li>
         <li><a href="#atajos"><span data-lang="es">10. Privacidad, Ctrl+K y atajos</span><span data-lang="en">10. Privacy, Ctrl+K &amp; shortcuts</span></a></li>
+        <li><a href="#ia"><span data-lang="es">11. Datos privados, IA y Ollama</span><span data-lang="en">11. Private data, AI &amp; Ollama</span></a></li>
       </ul>
     </aside>
 
     <article class="content">
       <div class="guide-hero">
-        <span class="eyebrow">PDFiu v1.0.5 · Windows x64 &amp; macOS</span>
+        <span class="eyebrow">PDFiu v1.1.0 · Windows x64 &amp; macOS</span>
         <h1>
           <span data-lang="es">Guía de usuario completa</span>
           <span data-lang="en">Complete User Guide</span>
         </h1>
         <p data-lang="es">
-          Manual paso a paso de todas las herramientas de PDFiu. Todas las funciones se ejecutan 100 % en tu equipo, sin subir archivos a internet y con soporte completo para deshacer (Ctrl+Z).
+          Manual paso a paso de todas las herramientas de PDFiu. Todo se ejecuta en tu equipo, salvo las funciones opcionales de IA, que envían texto al proveedor que configures. Con soporte completo para deshacer (Ctrl+Z).
         </p>
         <p data-lang="en">
-          Step-by-step walkthrough of every tool in PDFiu. Everything runs 100% locally on your computer with zero cloud uploads and full Undo support (Ctrl+Z).
+          Step-by-step walkthrough of every tool in PDFiu. Everything runs on your computer, except the optional AI features, which send text to the provider you set up. Full Undo support (Ctrl+Z).
         </p>
       </div>
 
@@ -498,11 +499,11 @@
         </div>
         <ul data-lang="es">
           <li><strong>Desbloquear PDF / Poner contraseña…:</strong> quita restricciones de copia/impresión o cifra el documento con contraseña localmente.</li>
-          <li><strong>Preparar copia para compartir…:</strong> limpia metadatos y guarda una copia lista para enviar (y la copia automáticamente al portapapeles como archivo).</li>
+          <li><strong>Guardar copia para enviar…:</strong> guarda una copia y la deja en el portapapeles para pegarla con Ctrl+V en un correo o en una carpeta.</li>
         </ul>
         <ul data-lang="en">
           <li><strong>Unlock PDF / Set password…:</strong> remove copy/print restrictions or encrypt sensitive PDFs locally.</li>
-          <li><strong>Prepare copy to share…:</strong> strips metadata, saves a clean copy, and places the file straight on your clipboard.</li>
+          <li><strong>Save a copy to send…:</strong> saves a copy and puts it on the clipboard, ready to paste with Ctrl+V into an email or a folder.</li>
         </ul>
 
         <h3><span data-lang="es">Paleta de comandos (Ctrl+K)</span><span data-lang="en">Command Palette (Ctrl+K)</span></h3>
@@ -548,6 +549,106 @@
           </tbody>
         </table>
       </section>
+
+      <!-- CAPÍTULO 11 -->
+      <section class="chapter" id="ia">
+        <span class="chapter-num"><span data-lang="es">Capítulo 11</span><span data-lang="en">Chapter 11</span></span>
+        <h2><span data-lang="es">Datos privados, resúmenes con IA y Ollama</span><span data-lang="en">Private data, AI summaries &amp; Ollama</span></h2>
+        <p data-lang="es">Los nombres y documentos de este capítulo son inventados.</p>
+        <p data-lang="en">The names and documents in this chapter are invented.</p>
+
+        <h3><span data-lang="es">Encontrar y censurar datos privados</span><span data-lang="en">Find and redact private data</span></h3>
+        <p data-lang="es">Esta búsqueda funciona sin conexión y no necesita IA. Por ejemplo, quieres enviar a un taller el encargo de restauración de un molino sin decir quién lo paga:</p>
+        <p data-lang="en">This search works offline and does not need AI. For example, you want to send a workshop the order to repair a windmill without saying who is paying for it:</p>
+        <ol data-lang="es">
+          <li>Abre el PDF y elige <strong>Proteger → Censurar datos → Detectar datos privados automáticamente…</strong></li>
+          <li>Revisa la lista. Desmarca lo que quieras conservar. Si falta algo, escríbelo y pulsa <strong>Añadir texto</strong>.</li>
+          <li>Pulsa <strong>Marcar para censurar</strong> y después <strong>Guardar copia censurada</strong>.</li>
+          <li>Lee la copia antes de enviarla. La búsqueda puede pasar datos por alto.</li>
+        </ol>
+        <ol data-lang="en">
+          <li>Open the PDF and choose <strong>Protect → Redact information → Detect private data automatically…</strong></li>
+          <li>Review the list. Clear whatever you want to keep. If something is missing, type it and select <strong>Add text</strong>.</li>
+          <li>Select <strong>Mark for redaction</strong>, then <strong>Save redacted copy</strong>.</li>
+          <li>Read the copy before you send it. The search can miss data.</li>
+        </ol>
+        <table class="ref-table" data-lang="es"><tbody>
+          <tr><th>Antes</th><td>Doña Clara Montiel Roca, con DNI 99999999R y correo clara@molino.example, encarga restaurar el molino.</td></tr>
+          <tr><th>Después</th><td>Doña ██████████████████, con DNI █████████ y correo ████████████████████, encarga restaurar el molino.</td></tr>
+        </tbody></table>
+        <table class="ref-table" data-lang="en"><tbody>
+          <tr><th>Before</th><td>Ms Clara Whitlock, email clara@windmill.example, is paying for the windmill repairs.</td></tr>
+          <tr><th>After</th><td>Ms ██████████████, email ██████████████████████, is paying for the windmill repairs.</td></tr>
+        </tbody></table>
+
+        <h3><span data-lang="es">Conectar tu proveedor de IA</span><span data-lang="en">Connect your AI provider</span></h3>
+        <p data-lang="es">La IA es opcional. Sirve para resumir un documento y para buscar más datos privados. Necesitas una clave (API key) del proveedor.</p>
+        <p data-lang="en">AI is optional. It summarizes a document and looks for more private data. You need an API key from the provider.</p>
+        <ol data-lang="es">
+          <li>Abre <strong>Preferencias → Configurar IA…</strong> y elige el <strong>Servicio</strong>.</li>
+          <li>Pega la clave, pulsa <strong>Cargar modelos</strong>, elige uno y guarda.</li>
+          <li>Con un PDF abierto, elige <strong>Documento → Resumir con IA…</strong> y pulsa <strong>Resumir</strong>.</li>
+        </ol>
+        <ol data-lang="en">
+          <li>Open <strong>Preferences → Set up AI…</strong> and choose the <strong>Service</strong>.</li>
+          <li>Paste the key, select <strong>Load models</strong>, choose one, and save.</li>
+          <li>With a PDF open, choose <strong>Document → Summarize with AI…</strong> and select <strong>Summarize</strong>.</li>
+        </ol>
+        <table class="ref-table" data-lang="es"><tbody>
+          <tr><th>Documento</th><td>Bases del concurso de tartas de Villaluna, 6 páginas</td></tr>
+          <tr><th>Resumen</th><td>La inscripción cuesta <strong>12 euros</strong> [p. 2].<br>Las tartas se entregan <strong>antes del 9 de mayo</strong> [p. 3].</td></tr>
+        </tbody></table>
+        <table class="ref-table" data-lang="en"><tbody>
+          <tr><th>Document</th><td>Rules of the Moonbrook cake contest, 6 pages</td></tr>
+          <tr><th>Summary</th><td>Entry costs <strong>12 euros</strong> [p. 2].<br>Cakes must be delivered <strong>before May 9</strong> [p. 3].</td></tr>
+        </tbody></table>
+        <div class="callout warn">
+          <strong data-lang="es">Adónde va el texto</strong>
+          <strong data-lang="en">Where the text goes</strong>
+          <span data-lang="es">El texto del documento se envía al proveedor que configures. Si no quieres que salga de tu equipo, usa Ollama con un modelo descargado.</span>
+          <span data-lang="en">The document text is sent to the provider you set up. If you do not want it to leave your computer, use Ollama with a downloaded model.</span>
+        </div>
+
+        <h3 id="ollama" style="scroll-margin-top:84px"><span data-lang="es">Usar la IA sin internet con Ollama</span><span data-lang="en">Use AI offline with Ollama</span></h3>
+        <p data-lang="es">Ollama es un programa gratuito que ejecuta modelos de IA en tu equipo. No necesita clave. A cambio, es más lento que un proveedor en internet y sus modelos pequeños cometen más errores.</p>
+        <p data-lang="en">Ollama is a free program that runs AI models on your computer. It needs no key. In return, it is slower than an online provider, and its small models make more mistakes.</p>
+        <ol data-lang="es">
+          <li><strong>Instala Ollama.</strong> Descárgalo de <a href="https://ollama.com/download">ollama.com/download</a>. En Windows pide la versión 10 22H2 o posterior y unos 4 GB libres, además de lo que ocupe el modelo. Queda funcionando en segundo plano.</li>
+          <li><strong>Descarga un modelo.</strong> Abre el Terminal de Windows, escribe <code>ollama pull gemma3:4b</code> y pulsa Enter. Ocupa 3,4 GB. Si tu equipo es potente, <code>gemma3:12b</code> suele dar mejores resultados y ocupa 8,2 GB.</li>
+          <li><strong>Conéctalo a PDFiu.</strong> En <strong>Preferencias → Configurar IA…</strong>, elige <strong>Ollama</strong>. Deja la dirección <code>http://localhost:11434/v1</code> y la clave vacía. Pulsa <strong>Cargar modelos</strong>, elige <code>gemma3:4b</code> y guarda.</li>
+          <li><strong>Pruébalo con pocas páginas.</strong> Abre un PDF, elige <strong>Documento → Resumir con IA…</strong>, escribe <code>1-3</code> en las páginas y pulsa <strong>Resumir</strong>. La primera vez tarda más, porque tiene que cargar el modelo.</li>
+        </ol>
+        <ol data-lang="en">
+          <li><strong>Install Ollama.</strong> Download it from <a href="https://ollama.com/download">ollama.com/download</a>. On Windows it needs version 10 22H2 or later and about 4 GB free, plus the size of the model. It keeps running in the background.</li>
+          <li><strong>Download a model.</strong> Open Windows Terminal, type <code>ollama pull gemma3:4b</code>, and press Enter. It takes 3.4 GB. If your computer is powerful, <code>gemma3:12b</code> usually gives better results and takes 8.2 GB.</li>
+          <li><strong>Connect it to PDFiu.</strong> In <strong>Preferences → Set up AI…</strong>, choose <strong>Ollama</strong>. Keep the address <code>http://localhost:11434/v1</code> and leave the key empty. Select <strong>Load models</strong>, choose <code>gemma3:4b</code>, and save.</li>
+          <li><strong>Try it with a few pages.</strong> Open a PDF, choose <strong>Document → Summarize with AI…</strong>, type <code>1-3</code> as the pages, and select <strong>Summarize</strong>. The first time takes longer because the model has to load.</li>
+        </ol>
+        <table class="ref-table" data-lang="es">
+          <thead><tr><th>Si pasa esto</th><th>Haz esto</th></tr></thead>
+          <tbody>
+            <tr><td>No se pudo conectar con el servicio de IA</td><td>Abre Ollama desde el menú Inicio y vuelve a probar.</td></tr>
+            <tr><td>La lista de modelos sale vacía</td><td>Descarga uno con <code>ollama pull gemma3:4b</code>.</td></tr>
+            <tr><td>Tarda demasiado</td><td>Resume menos páginas o usa un modelo más pequeño.</td></tr>
+            <tr><td>Quieres borrar un modelo</td><td>Escribe <code>ollama rm gemma3:4b</code> en el Terminal.</td></tr>
+          </tbody>
+        </table>
+        <table class="ref-table" data-lang="en">
+          <thead><tr><th>If this happens</th><th>Do this</th></tr></thead>
+          <tbody>
+            <tr><td>Could not connect to the AI service</td><td>Open Ollama from the Start menu and try again.</td></tr>
+            <tr><td>The list of models is empty</td><td>Download one with <code>ollama pull gemma3:4b</code>.</td></tr>
+            <tr><td>It takes too long</td><td>Summarize fewer pages or use a smaller model.</td></tr>
+            <tr><td>You want to delete a model</td><td>Type <code>ollama rm gemma3:4b</code> in the Terminal.</td></tr>
+          </tbody>
+        </table>
+        <div class="callout warn">
+          <strong data-lang="es">Elige un modelo descargado</strong>
+          <strong data-lang="en">Choose a downloaded model</strong>
+          <span data-lang="es">Ollama también ofrece modelos en la nube, con <code>cloud</code> en el nombre. Con esos, el texto sí sale de tu equipo.</span>
+          <span data-lang="en">Ollama also offers cloud models, with <code>cloud</code> in their name. With those, the text does leave your computer.</span>
+        </div>
+      </section>
     </article>
   </div>
 
@@ -579,7 +680,7 @@
     });
 
     try {
-      const saved = localStorage.getItem('pdfiu-lang');
+      const saved = new URLSearchParams(location.search).get('lang') || localStorage.getItem('pdfiu-lang');
       if (saved === 'en' || saved === 'es') applyLang(saved);
     } catch (_) {}
 

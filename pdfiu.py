@@ -56,6 +56,7 @@ from pdfiu_views import (
     check_cancellation, file_size_label, icon_button, search_result_item,
 )
 from ai_client import AIError, detect, summarize
+from whats_new import NewsCards, news_since, releases
 from pdfiu_ai import AISettingsDialog, PrivateDataDialog, PrivateDataReview, Summary, SummaryPanel, stored_ai_config
 from private_data_catalog import KINDS
 from pdfiu_dialogs import (
@@ -327,7 +328,7 @@ class PDFiu(QMainWindow):
                 self.unlock_btn,
                 button("Poner contraseña…", self.protect_pdf, glyph="lock"),
                 redact,
-                button("Preparar copia para compartir…", self.share_pdf_copy, glyph="export"),
+                button("Guardar copia para enviar…", self.share_pdf_copy, glyph="export"),
             )),
         )
         self.tool_library = [(label, widget) for label, _, widgets in groups for widget in widgets
@@ -556,6 +557,7 @@ class PDFiu(QMainWindow):
         viewer_layout.addWidget(self.find_bar)
         viewer_layout.addWidget(self.build_update_strip())
         viewer_layout.addWidget(self.build_reader_strip())
+        viewer_layout.addWidget(self.build_news_strip())
 
         viewer_layout.addWidget(self.build_tour_strip())
         self.signature_strip = QFrame(objectName="signatureStrip")
@@ -863,6 +865,21 @@ class PDFiu(QMainWindow):
         hud_rotate = icon_button(tr("Girar página"), "reload-circle", self.rotate_page, size=28, glyph_size=16)
         hud_rotate.setProperty("role", "hudButton")
 
+        self.toast = QFrame(self.canvas, objectName="toast")
+        toast_layout = QGridLayout(self.toast)
+        toast_layout.setContentsMargins(16, 12, 10, 12)
+        self.toast_title = QLabel(objectName="toastTitle")
+        self.toast_detail = QLabel(objectName="toastDetail")
+        for label in (self.toast_title, self.toast_detail):
+            label.setWordWrap(True)
+            label.setTextFormat(Qt.TextFormat.PlainText)
+        toast_layout.addWidget(self.toast_title, 0, 0)
+        toast_layout.addWidget(self.toast_detail, 1, 0)
+        toast_layout.addWidget(button("Abrir carpeta", self.open_document_folder), 0, 1, 2, 1)
+        toast_layout.setColumnStretch(0, 1)
+        self.toast.hide()
+        self.toast_timer = QTimer(self, singleShot=True, interval=7000)
+        self.toast_timer.timeout.connect(self.toast.hide)
         self.viewer_hud = QFrame(self.canvas, objectName="viewerHud")
         self.reader_controls = self.viewer_hud
         self.reader_in_rail = False
@@ -962,7 +979,7 @@ class PDFiu(QMainWindow):
         export.aboutToShow.connect(lambda: self.update_export_menu(export))
         protect = add(files, tr("Proteger con contraseña…"), self.protect_pdf)
         archive = add(files, tr("Guardar copia PDF/A…"), self.export_pdf_archive)
-        share = add(files, tr("Preparar copia para compartir…"), self.share_pdf_copy)
+        share = add(files, tr("Guardar copia para enviar…"), self.share_pdf_copy)
         self.menu_reload = add(files, tr("Volver a la versión guardada…"), self.reload_saved_pdf, key.Refresh)
         files.addSeparator()
         self.menu_print = add(files, tr("&Imprimir…"), self.print_pdf, key.Print)
@@ -1019,6 +1036,7 @@ class PDFiu(QMainWindow):
         help_menu = bar.addMenu(tr("A&yuda"))
         add(help_menu, tr("Paleta de comandos…"), self.open_command_palette, None, "Ctrl+K")
         add(help_menu, tr("Atajos de teclado y ratón…"), self.show_shortcuts, None, "Ctrl+/")
+        add(help_menu, tr("Novedades…"), self.show_news)
         add(help_menu, tr("Visita guiada…"), self.start_tour)
         add(help_menu, tr("Guía de herramientas…"), self.open_welcome_guide, key.HelpContents)
         self.menu_update = add(help_menu, tr("&Buscar actualizaciones…"), self.check_updates)
@@ -1108,7 +1126,7 @@ class PDFiu(QMainWindow):
                     print_pages(source, password, dialog.printer, None, progress, **settings)
                     if len(reader_for(temporary).pages) != len(dialog.sheets):
                         raise ValueError(tr("El PDF de impresión no contiene todas las caras previstas."))
-                self.note(tr("PDF de impresión guardado."))
+                self.open_copy(destination, tr("PDF de impresión guardado."))
             elif dialog.native_driver:
                 from windows_print import print_driver_job
 
@@ -1251,7 +1269,7 @@ class PDFiu(QMainWindow):
         if self.redaction_boxes:
             self.error(tr("Guarda primero la copia censurada para compartirla."))
             return
-        destination = self.save_as(tr("Preparar copia para compartir…"), tr("{0} - copia.pdf").format(Path(self.name).stem), "pdf")
+        destination = self.save_as(tr("Guardar copia para enviar…"), tr("{0} - copia.pdf").format(Path(self.name).stem), "pdf")
         if not destination:
             return
         if destination.resolve() in (self.path.resolve(), self.saved_path, self.protected_source):
@@ -1266,7 +1284,7 @@ class PDFiu(QMainWindow):
         mime = QMimeData()
         mime.setUrls([QUrl.fromLocalFile(str(destination.resolve()))])
         QApplication.clipboard().setMimeData(mime)
-        self.note(tr("Copia guardada y copiada al portapapeles como archivo."))
+        self.open_copy(destination, tr("Copia guardada. Pégala con Ctrl+V en un correo o en una carpeta."), page=self.current, password=self.document_password)
 
     def export_pdf_archive(self):
         if not self.path or self.job is not None:
@@ -1334,8 +1352,7 @@ class PDFiu(QMainWindow):
         source, password = self.path, self.document_password
 
         def done(_):
-            self.register_work_document(WorkDocument(destination, destination.name, saved_path=destination))
-            self.note(tr("Copia PDF/A-{0} validada y guardada.").format(version))
+            self.open_copy(destination, tr("Copia PDF/A-{0} validada y guardada.").format(version))
 
         self.start_job(tr("Generando PDF/A…"), lambda progress: export_archive(
             source, destination, version, ghostscript, java, validator, progress, password=password,
@@ -1653,6 +1670,39 @@ class PDFiu(QMainWindow):
         row.addWidget(button("Ahora no", strip.hide))
         strip.hide()
         return strip
+
+    def build_news_strip(self):
+        self.news_strip = strip = QFrame(objectName="updateStrip")
+        row = QHBoxLayout(strip)
+        row.setContentsMargins(12, 6, 12, 6)
+        row.setSpacing(8)
+        label = QLabel(tr("{0} {1} trae novedades.").format(APP_NAME, APP_VERSION))
+        label.setWordWrap(True)
+        row.addWidget(label, 1)
+        row.addWidget(button("Ver novedades", self.show_news, primary=True))
+        row.addWidget(button("Ahora no", strip.hide))
+        strip.hide()
+        return strip
+
+    def show_news(self, news=None):
+        self.news_strip.hide()
+        dialog = NewsCards(news or releases(), self)
+        dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        dialog.open()
+
+    def show_news_after_update(self, first_run):
+        """Show the news once. Return whether there was something to show."""
+        seen = self.preferences.value("ayuda/novedades_vistas", "")
+        if seen != APP_VERSION:
+            self.preferences.setValue("ayuda/novedades_vistas", APP_VERSION)
+            self.preferences.sync()
+        # Versions before 1.1.0 did not save this value.
+        news = () if first_run else news_since(seen or "0.0.0")
+        if news and (self.path or QApplication.activeModalWidget()):
+            self.news_strip.show()  # Do not cover the document that the user has just opened.
+        elif news:
+            self.show_news(news)
+        return bool(news)
 
     def accept_default_reader(self):
         self.reader_strip.hide()
@@ -2518,6 +2568,8 @@ class PDFiu(QMainWindow):
 
     def position_viewer_hud(self):
         hud = getattr(self, "viewer_hud", None)
+        if hud is not None:
+            self.position_toast()
         if hud is None or not hud.isVisible():
             return
         host = self.canvas
@@ -3933,6 +3985,36 @@ class PDFiu(QMainWindow):
         self.sync_doc_tabs()
         self.enable_controls()
 
+    def open_copy(self, path, message, *, page=0, password=None):
+        """Show a finished copy in its own tab and say so where nobody can miss it."""
+        path = Path(path).resolve()
+        for row in reversed(range(self.work_list.count())):
+            key = self.work_list.item(row).data(Qt.ItemDataRole.UserRole)
+            state = self.work_docs[key]
+            # A tab with the replaced version of this same file.
+            if key != self.work_key and not state.dirty and not state.redactions and path == state.path.resolve():
+                self.remove_workspace_entry(key, row)
+        self.new_work_document(path, page=page, password=password)
+        self.remember_recent_file(path)
+        self.note(message)
+        self.show_toast(message, tr("Ahora ves la copia «{0}». El original sigue en su pestaña.").format(path.name))
+
+    def show_toast(self, title, detail):
+        self.toast_title.setText(title)
+        self.toast_detail.setText(detail)
+        self.toast.show()
+        self.position_toast()
+        self.toast_timer.start()
+
+    def position_toast(self):
+        if self.toast.isHidden():
+            return
+        width = min(460, self.canvas.width() - 24)
+        self.toast.setFixedWidth(max(200, width))
+        self.toast.adjustSize()
+        self.toast.move(max(12, (self.canvas.width() - self.toast.width()) // 2), 16)
+        self.toast.raise_()
+
     def register_work_document(self, state):
         key = uuid4().hex
         self.work_docs[key] = state
@@ -4756,6 +4838,8 @@ class PDFiu(QMainWindow):
             self.redaction_boxes = pending
             self.update_labels()
             self.note(tr("PDF guardado. La censura sigue pendiente.") if pending else tr("PDF guardado."))
+            if as_copy:
+                self.show_toast(tr("PDF guardado."), tr("Ahora trabajas en «{0}».").format(destination.name))
             if self.tour_step == 4 and self.work_key == self.tour_result_key:
                 self.tour_destination = destination
                 self.set_tour_step(5)
@@ -5162,7 +5246,7 @@ class PDFiu(QMainWindow):
             self.start_job(
                 tr("Extrayendo página…"),
                 lambda _: edit_pages(source, destination, [page_idx], password=password, allow_signed=True),
-                lambda _: self.note(tr("Página extraída.")),
+                lambda _: self.open_copy(destination, tr("Página extraída."), password=password),
             )
 
     def organize_pages_grid(self):
@@ -5238,7 +5322,7 @@ class PDFiu(QMainWindow):
                 self.start_job(
                     tr("Extrayendo páginas…"),
                     lambda _: edit_pages(source, destination, list(indices), password=password, allow_signed=True),
-                    lambda _: self.note(tr("{0} en {1}.").format(quantity, destination.name)),
+                    lambda _: self.open_copy(destination, f"{quantity}.", password=password),
                 )
         except Exception as error:
             self.error(error)
@@ -5367,10 +5451,11 @@ class PDFiu(QMainWindow):
                     break
                 destination = self.output_copy(tr("Guardar copia comprimida"), tr("comprimido"))
                 if destination:
+                    def saved(page=self.current, password=self.document_password):
+                        self.open_copy(destination, tr("Copia comprimida guardada · Ahorro del {0:.1%}.").format(ratio), page=page, password=password)
+
                     try:
                         os.replace(temporary, destination)
-                        self.note(tr("Copia comprimida guardada · Ahorro del {0:.1%}.").format(ratio))
-                        return
                     except OSError:
                         keep_temporary = True
                         def move_copy(_):
@@ -5382,9 +5467,11 @@ class PDFiu(QMainWindow):
                         self.start_job(
                             tr("Guardando copia comprimida…"),
                             move_copy,
-                            lambda _: self.note(tr("Copia comprimida guardada · Ahorro del {0:.1%}.").format(ratio)),
+                            lambda _: saved(),
                         )
-                        return
+                    else:
+                        saved()
+                    return
         finally:
             if not keep_temporary:
                 temporary.unlink(missing_ok=True)
@@ -5415,11 +5502,11 @@ class PDFiu(QMainWindow):
             return
         destination = self.output_copy(tr("Guardar copia protegida"), tr("protegido"))
         if destination:
-            source, source_password = self.path, self.document_password
+            source, source_password, page = self.path, self.document_password, self.current
             self.start_job(
                 tr("Protegiendo PDF…"),
                 lambda _: protect_copy(source, destination, password, source_password=source_password, allow_signed=True),
-                lambda _: self.note(tr("Copia protegida guardada en {0}.").format(destination.name)),
+                lambda _: self.open_copy(destination, tr("Copia protegida con contraseña guardada."), page=page, password=password),
             )
 
     def handle_rectangle(self, rect):
@@ -5730,10 +5817,9 @@ class PDFiu(QMainWindow):
                 self.redacted_values = None, []
                 self.redaction_boxes.clear()
                 self.update_labels()
-                self.register_work_document(WorkDocument(destination, destination.name, saved_path=destination))
                 suffix = "" if recognized is None else tr(" · OCR en {0} páginas").format(recognized)
-                self.note(tr("Copia censurada guardada{0}.").format(suffix) + (
-                    " " + tr("Comprobado: no queda ninguno de los {0} textos marcados.").format(len(values)) if values and not remaining else ""))
+                self.open_copy(destination, tr("Copia censurada guardada{0}.").format(suffix) + (
+                    " " + tr("Comprobado: no queda ninguno de los {0} textos marcados.").format(len(values)) if values and not remaining else ""), page=self.current)
                 if remaining:
                     self.warn_remaining(remaining)
 
@@ -7131,8 +7217,7 @@ class PDFiu(QMainWindow):
                 sign_document_pages(source, destination, positions, progress, **credentials)
 
             def done(_):
-                self.new_work_document(destination, page=page)
-                self.note(tr("PDF guardado con {0} firma(s) nueva(s).").format(len(positions)))
+                self.open_copy(destination, tr("PDF guardado con {0} firma(s) nueva(s).").format(len(positions)), page=page)
 
             self.start_job(tr("Firmando PDF… Si Windows lo solicita, introduce el PIN."), sign, done,
                            preserve_selection=True, progress_label=tr("Aplicando firma"))
@@ -7257,6 +7342,7 @@ def main(bootstrapped=None):
         application, preferences, splash = bootstrap_application(sys.argv)
     else:
         application, preferences, splash = bootstrapped
+    first_run = not preferences.allKeys()
     window = PDFiu(show_startup=False, preferences=preferences)
     window.show()
     if splash is not None:
@@ -7264,7 +7350,7 @@ def main(bootstrapped=None):
     application.attach_window(window)
     QTimer.singleShot(0, window, window.recover_interrupted_work)
     QTimer.singleShot(3000, window, window.schedule_update_check)
-    QTimer.singleShot(1500, window, window.schedule_default_reader_prompt)
+    QTimer.singleShot(1500, window, lambda: window.show_news_after_update(first_run) or window.schedule_default_reader_prompt())
     if len(sys.argv) == 3 and sys.argv[1] == "--combine-selection" and sys.platform == "win32":
         def combine_selection():
             try:
