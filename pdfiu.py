@@ -39,7 +39,7 @@ from pdf_ops import (
     change_annotation_box, clear_form, compress_copy, convert_hybrid_form, document_text, edit_pages, estimate_compression, fill_form, flatten_form, form_fields,
     has_signed_fields, has_xfa, images_to_pdf, insert_pages, is_image_path,
     merge, ocr_document, page_range, page_text, pages_per_sheet, pdf_has_signatures, pdfium_reader, project_signature_box, protect_copy, reader_for,
-    pages_text, locate_private_data, redact_copy, redact_searchable_copy, remove_review_annotation, render_page, render_page_tile, replace_text_block, review_annotations, search_advanced_document,
+    hidden_text, pages_text, locate_private_data, redact_copy, redact_searchable_copy, remaining_values, remove_review_annotation, render_around, render_page, render_page_tile, replace_text_block, review_annotations, search_advanced_document,
     signature_boxes, signature_plan, signature_value, signature_widgets, split_pdf, surface_records, text_block_at, unlock_pdf,
     validate_signature_box, workspace_batch_copies,
 )
@@ -55,8 +55,9 @@ from pdfiu_views import (
     SEARCH_PAGE_COUNT_ROLE, WorkDocument, WorkspaceList, action_menu, as_qimage, button,
     check_cancellation, file_size_label, icon_button, search_result_item,
 )
-from ai_client import detect, summarize
-from pdfiu_ai import AISettingsDialog, PrivateDataDialog, SummaryDialog, stored_ai_config
+from ai_client import AIError, detect, summarize
+from pdfiu_ai import AISettingsDialog, PrivateDataDialog, PrivateDataReview, Summary, SummaryPanel, stored_ai_config
+from private_data_catalog import KINDS
 from pdfiu_dialogs import (
     BatchDialog, CertificateDialog, CommandPaletteDialog, CompressDialog, CompressionPreview, MergeDialog,
     OrganizePagesDialog, RevisionComparison, ShortcutsDialog, SplitDialog, VisualSignatureDialog,
@@ -99,6 +100,7 @@ class PDFiu(QMainWindow):
         self.count = 0
         self.current = 0
         self.coordinates = None
+        self.redacted_values = None, []
         self.job = None
         self._pending_update_release = None
         self._update_check_active = False
@@ -252,8 +254,7 @@ class PDFiu(QMainWindow):
         ), "checkbox-list")
         headers = button("Encabezados y pies", self.header_footer, glyph="headers")
         redact = action_menu("Censurar datos", (
-            (tr("Buscar datos privados…"), self.find_private_data),
-            (tr("Buscar datos privados con IA…"), lambda: self.find_private_data(use_ai=True)),
+            (tr("Detectar datos privados automáticamente…"), self.find_private_data),
             (tr("Censurar un texto en todo el documento…"), self.find_text_to_redact),
             (tr("Marcar zonas para censurar"), self.start_redaction),
             (tr("Quitar marcas de esta página"), self.clear_redaction_page),
@@ -293,8 +294,8 @@ class PDFiu(QMainWindow):
             (tr("Extraer páginas…"), self.extract_range),
             (tr("Varias páginas por hoja…"), self.sheet_layout_dialog),
             (tr("Proceso de expediente…"), self.start_recipe),
-            (tr("Resumir con IA…"), self.summarize_document),
         ), "document")
+        summary_tool = button("Resumir con IA…", self.open_summary, glyph="document")
         numbering = button("Numerar páginas…", lambda: self.header_footer(numbering=True), glyph="numbering")
         note_tool = button("Añadir nota", lambda: self.note_workspace() if self.batch_selection_count() else self.start_note(),
                            glyph="add-note")
@@ -312,6 +313,7 @@ class PDFiu(QMainWindow):
                 button("Comprimir PDF…", self.compress_pdf, glyph="compress"),
                 export_tool,
                 self.ocr_btn,
+                summary_tool,
                 more_doc_tools,
             )),
             (tr("Editar"), "edit-pen-2", (self.edit_text_btn, self.text_btn, self.form_btn, forms, headers, numbering)),
@@ -673,6 +675,8 @@ class PDFiu(QMainWindow):
         review_layout.addWidget(self.search_advanced)
         self.search_run_btn = button("Buscar", self.run_search, glyph="search")
         review_layout.addWidget(self.search_run_btn)
+        self.search_private_btn = button("Detectar datos privados automáticamente…", self.find_private_data)
+        review_layout.addWidget(self.search_private_btn)
         self.search_summary = QLabel(tr("Escribe para buscar en el PDF."))
         self.search_summary.setWordWrap(True)
         review_layout.addWidget(self.search_summary)
@@ -750,11 +754,15 @@ class PDFiu(QMainWindow):
         self.signatures_list.currentItemChanged.connect(lambda current, _: self.show_signature_details(current))
         self.signatures_list.itemClicked.connect(lambda item: self.jump_to_signature(item))
         self.signature_cache_key, self.signature_data = None, []
+        self.summaries = {}
+        self.summary_panel = SummaryPanel(self.summarize_document, self.goto)
+        self.summary_tab = self.navigation_panel("Resumen con IA", self.summary_panel)
         self.rail_buttons = {}
         for panel, label, glyph in (
             (self.work_tab, "Archivos", "files"), (self.pages_panel, "Páginas", "pages"),
             (self.bookmarks_panel, "Marcadores", "bookmarks"), (self.layers_panel, "Capas", "layers"),
             (self.comments_panel, "Anotaciones", "comments"), (self.signatures_panel, "Firmas", "signatures"),
+            (self.summary_tab, "Resumen con IA", "summary"),
         ):
             control = button("", lambda current=panel: self.choose_navigation(current, toggle=True))
             control.setProperty("iconGlyph", (f"rail-{glyph}", 20, False, True))
@@ -2102,7 +2110,7 @@ class PDFiu(QMainWindow):
             ("Desbloquear PDF", "Desbloquear PDF", "Usa este botón para crear una copia desbloqueada."),
             ("Encabezados y pies", "Encabezados y pies", "Aquí eliges el texto, su posición y las páginas donde se aplica."),
             ("Numerar páginas", "Numerar páginas…", "Aquí eliges el número inicial, la posición y las páginas."),
-            ("Censurar datos", "Censurar datos", "Abre este menú para marcar zonas y guardar una copia censurada."),
+            ("Censurar datos", "Censurar datos", "Abre este menú para detectar datos privados, marcar zonas y guardar una copia censurada."),
             ("Extraer páginas", "Más herramientas", "Abre Más herramientas para extraer páginas a un PDF independiente."),
             ("Añadir páginas arrastrando", "drag-pages", "Arrastra un PDF desde el Explorador entre las miniaturas. También puedes arrastrar páginas entre dos ventanas de PDFiu."),
             ("Comprimir archivo", "Comprimir PDF…", "Elige un nivel de compresión, estima el tamaño y comprueba la copia antes de guardarla."),
@@ -2934,6 +2942,7 @@ class PDFiu(QMainWindow):
         self.signature_strip.setEnabled(active)
         self.redaction_strip.setEnabled(active)
         self.navigation.setEnabled(active)
+        self.summary_panel.show_summary(self.summaries.get(self.work_key))
         self.undo_btn.setEnabled(active and bool(self.undo_versions.get(self.work_key)))
         self.redo_btn.setEnabled(active and bool(self.redo_versions.get(self.work_key)))
         self.menu_undo.setEnabled(self.undo_btn.isEnabled())
@@ -2954,6 +2963,8 @@ class PDFiu(QMainWindow):
         previous = self.path
         record = (not preserve_previous and dirty and self.work_key is not None and previous and previous != path)
         if record:
+            if self.work_key in self.summaries:
+                self.summaries[self.work_key].outdated = True
             history = self.undo_versions.setdefault(self.work_key, [])
             history.append(self.history_snapshot())
             obsolete = self.redo_versions.pop(self.work_key, [])
@@ -4370,6 +4381,7 @@ class PDFiu(QMainWindow):
         if state is None:
             return
         self.close_secondary_views(key)
+        self.summaries.pop(key, None)
         self.persist_recovery()
         obsolete = [state.path, *(entry.path for entry in self.undo_versions.pop(key, [])),
                     *(entry.path for entry in self.redo_versions.pop(key, []))]
@@ -5485,35 +5497,22 @@ class PDFiu(QMainWindow):
 
     def ai_config(self):
         try:
-            return stored_ai_config(self.preferences) or (stored_ai_config(self.preferences) if self.configure_ai() else None)
+            config = stored_ai_config(self.preferences)
+            return stored_ai_config(self.preferences) if config is None and self.configure_ai() else config
         except Exception as error:
             self.error(error)
             return None
 
-    def unread_notice(self, pages):
+    def unread_notice(self, pages, tried=False):
         """Say which pages have no text, so nobody takes them as checked."""
         if not pages:
             return ()
         shown = ", ".join(str(page + 1) for page in pages[:12]) + ("…" if len(pages) > 12 else "")
-        return (tr("Hay páginas sin texto que no se han revisado: {0}. Usa Reconocer texto (OCR) y repite la operación.").format(shown),)
+        return ((tr("Estas páginas no tienen texto que leer. Míralas a mano: {0}.") if tried else
+                 tr("Hay páginas sin texto que no se han revisado: {0}. Usa Reconocer texto (OCR) y repite la operación.")).format(shown),)
 
-    def find_private_data(self, use_ai=False):
-        if not self.path or self.job is not None:
-            return
-        config = self.ai_config() if use_ai else None
-        if use_ai and config is None:
-            return
-        source, password, pages = self.path, self.document_password, range(self.count)
-
-        def process(progress):
-            extra = detect(config, [(index, text) for index, text in pages_text(source, pages, progress, password=password) if text],
-                           progress) if use_ai else ()
-            matches, unread = locate_private_data(source, progress, extra=extra, password=password)
-            located = {" ".join(match.text.split()).casefold() for match in matches}
-            missing = [value for _, value in extra if not any(value.casefold() in text for text in located)]
-            return matches, unread, missing
-
-        self.start_job(tr("Buscando datos privados…"), process, lambda result: self.review_private_data(*result), cancellable=True)
+    def find_private_data(self):
+        self.search_private_data(PrivateDataReview([]))
 
     def find_text_to_redact(self):
         if not self.path or self.job is not None:
@@ -5521,53 +5520,120 @@ class PDFiu(QMainWindow):
         text, accepted = QInputDialog.getText(
             self, tr("Censurar un texto"), tr("Nombre o texto que quieres censurar en todo el documento"),
             text=" ".join(self.view.copied_text.split())[:160])
-        if not accepted or not text.strip():
-            return
-        source, password = self.path, self.document_password
-        self.start_job(
-            tr("Buscando el texto…"),
-            lambda progress: (*locate_private_data(source, progress, extra=[("other", text)], patterns=(), password=password), []),
-            lambda result: self.review_private_data(*result), cancellable=True)
+        if accepted and text.strip():
+            self.search_private_data(PrivateDataReview([], extra=[("other", text)], only_text=True))
 
-    def review_private_data(self, matches, unread, missing):
-        notices = [*self.unread_notice(unread)]
-        if missing:
-            notices.append(tr("La IA mencionó datos que no están escritos así en el documento. Búscalos a mano: {0}").format(
-                ", ".join(missing[:12]) + ("…" if len(missing) > 12 else "")))
-        if not matches:
-            QMessageBox.information(self, tr("Buscar datos privados"), "\n\n".join((
-                tr("No se ha encontrado nada. Revisa el documento igualmente antes de compartirlo."), *notices)))
-            self.note(tr("No se ha encontrado nada para censurar."))
+    def search_private_data(self, review, *, config=None, read_scanned=False):
+        """Fill the review, after asking the AI or reading the scanned pages if requested, and show it."""
+        if not self.path or self.job is not None:
             return
-        dialog = PrivateDataDialog(matches, notices, self.goto, self)
-        if dialog.exec() != QDialog.DialogCode.Accepted:
+        source, password, pages, key = self.path, self.document_password, range(self.count), self.work_key
+        signed, protected = pdf_has_signatures(self.document_reader), self.document_reader.is_encrypted
+        scanned = self.scratch_path() if read_scanned else None
+        unread_before = list(review.unread)
+
+        def process(progress):
+            extra, notices, readable, asked = list(review.extra), [], review.scanned, review.asked_ai
+            if scanned is not None:
+                with TemporaryDirectory(dir=self.scratch) as folder:
+                    editable = source
+                    if signed or protected:
+                        editable = Path(folder) / "editable.pdf"
+                        unlock_pdf(source, editable, password or "", remove_signatures=signed)
+                    if ocr_document(editable, scanned, RUNTIME / "tessdata", "spa+eng", progress, indices=unread_before):
+                        readable = scanned
+                    else:
+                        notices.append(tr("No se ha podido leer texto en las páginas escaneadas."))
+            # The copy with OCR has the same pages in the same place and is not encrypted.
+            document, opening = (readable, None) if readable else (source, password)
+            if config is not None:
+                texts = [(index, text) for index, text in pages_text(document, pages, progress, password=opening) if text]
+                try:
+                    named = detect(config, texts, {*KINDS, "other"}, progress)
+                except AIError as error:
+                    notices.append(tr("La IA ha fallado y esta lista solo tiene lo encontrado sin ella. {0}").format(error))
+                else:
+                    extra.extend(named)
+                    asked = True
+            matches, unread = locate_private_data(document, progress, extra=extra, kinds=() if review.only_text else KINDS, password=opening)
+            if config is not None:
+                located = {" ".join(match.text.split()).casefold() for match in matches}
+                missing = [value for _, value in extra if not any(value.casefold() in text for text in located)]
+                if missing:
+                    notices.append(tr("La IA mencionó datos que no están escritos así en el documento. Búscalos a mano: {0}").format(
+                        ", ".join(missing[:12]) + ("…" if len(missing) > 12 else "")))
+            return replace(review, matches=matches, unread=unread, extra=extra, scanned=readable, asked_ai=asked,
+                           notices=[*notices, *self.unread_notice(unread, scanned is not None)])
+
+        def done(result):
+            if self.work_key == key:
+                self.review_private_data(result)
+
+        self.start_job(tr("Leyendo las páginas escaneadas…") if read_scanned else tr("Buscando datos privados…"), process, done, cancellable=True)
+
+    def review_private_data(self, review):
+        def render(match, width, height, zoom):
+            return render_around(self.view.pdfium_document(), match.page, match.boxes, width, height, zoom)
+
+        def find_text(text):
+            source, password = (review.scanned, None) if review.scanned else (self.path, self.document_password)
+            QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+            try:
+                return locate_private_data(source, lambda *_: None, extra=[("other", text)], kinds=(), password=password)[0]
+            finally:
+                QApplication.restoreOverrideCursor()
+
+        if review.only_text and not review.matches:
+            QMessageBox.information(self, tr("Censurar un texto"), "\n\n".join((tr("Ese texto no aparece en el documento."), *review.notices)))
+            return
+        dialog = PrivateDataDialog(review, render, find_text, self.preferences, self)
+        answer = dialog.exec()
+        if answer == PrivateDataDialog.ASK_AI:
+            config = self.ai_config()
+            if config is None:
+                self.review_private_data(review)
+            else:
+                self.search_private_data(review, config=config)
+            return
+        if answer == PrivateDataDialog.READ_SCANNED:
+            self.search_private_data(review, read_scanned=True)
+            return
+        if answer != QDialog.DialogCode.Accepted:
             self.note(tr("No se ha marcado ningún dato."))
             return
         chosen = dialog.selected()
         for match in chosen:
             boxes = self.redaction_boxes.setdefault(match.page, [])
             boxes.extend(box for box in match.boxes if box not in boxes)
+        self.redacted_values = self.work_key, dialog.whole_values()
         self.start_redaction()
         self.note(tr("Datos marcados: {0}. Revisa las zonas y guarda la copia censurada.").format(len(chosen)))
 
-    def summarize_document(self):
+    def open_summary(self):
         if not self.path or self.job is not None:
             return
-        config = self.ai_config()
-        if config is None:
+        width = 380
+        self._nav_last_width = max(width, self._nav_last_width or 0)
+        self.choose_navigation(self.summary_tab)
+        side, viewer = self.body_splitter.sizes()
+        if side < width:
+            self.body_splitter.setSizes([width, max(1, side + viewer - width)])
+        (self.summary_panel.text if self.summary_panel.summary else self.summary_panel.pages).setFocus()
+
+    def summarize_document(self, expression=""):
+        if not self.path or self.job is not None:
             return
-        pages = range(self.count)
-        if self.count > 1:
-            expression, accepted = QInputDialog.getText(
-                self, tr("Resumir con IA"), tr("Páginas, como 1,3-5. Déjalo vacío para resumir todo el documento."))
-            if not accepted:
-                return
+        pages, chosen = range(self.count), tr("Todo el documento")
+        if expression.strip():
             try:
-                pages = page_range(expression, self.count)
+                pages, chosen = page_range(expression, self.count), tr("Páginas {0}").format(expression.strip())
             except ValueError as error:
                 self.error(error)
                 return
-        source, password, name, key = self.path, self.document_password, self.name, self.work_key
+        config = self.ai_config()
+        if config is None:
+            return
+        source, password, key = self.path, self.document_password, self.work_key
         language = "inglés" if current_language() == "en" else "español"
 
         def process(progress):
@@ -5575,20 +5641,17 @@ class PDFiu(QMainWindow):
             readable = [(index, text) for index, text in texts if text]
             if not readable:
                 raise ValueError(tr("Estas páginas no tienen texto. Usa antes Reconocer texto (OCR)."))
-            return summarize(config, readable, language, progress), [index for index, text in texts if not text]
-
-        def show_page(page):
-            if self.work_key == key:
-                self.goto(page)
-            else:
-                self.note(tr("Vuelve a la pestaña del documento resumido para ir a sus páginas."))
+            hidden = hidden_text(source, [index for index, _ in readable], progress, password=password)
+            return summarize(config, readable, language, progress), [index for index, text in texts if not text], hidden
 
         def done(result):
-            (summary, cut), unread = result
+            (text, cut), unread, hidden = result
             notices = [*self.unread_notice(unread)]
             if cut:
                 notices.append(tr("El modelo cortó la respuesta. Al resumen le puede faltar contenido."))
-            SummaryDialog(name, summary, notices, show_page, self).show()
+            self.summaries[key] = Summary(text, chosen, tuple(notices), tuple(hidden))
+            self.summary_panel.show_summary(self.summaries.get(self.work_key))
+            self.open_summary()
             self.note(tr("Resumen terminado."))
 
         self.start_job(tr("Resumiendo con IA…"), process, done, cancellable=True)
@@ -5604,6 +5667,15 @@ class PDFiu(QMainWindow):
             self.refresh_redaction_marks()
         else:
             self.update_labels()
+
+    def warn_remaining(self, remaining):
+        lines = []
+        for value, pages in list(remaining.items())[:12]:
+            places = [tr("nombre del archivo")] if None in pages else []
+            places += [tr("pág. {0}").format(page + 1) for page in sorted(pages - {None})]
+            lines.append(f"{value}: {', '.join(places)}")
+        QMessageBox.warning(self, tr("Revisa la copia censurada"), tr(
+            "Estos textos marcados aún se pueden leer en la copia. No la compartas sin revisarlos.") + "\n\n" + "\n".join(lines))
 
     def save_redaction(self):
         if not self.path or self.job is not None or not self.redaction_boxes:
@@ -5640,20 +5712,30 @@ class PDFiu(QMainWindow):
                 redact_copy(path, destination, boxes, progress)
                 return None
 
+            key, values = self.redacted_values
+            values = values if key == self.work_key else []
+
             def process(progress):
                 if signed or protected:
                     with TemporaryDirectory(dir=self.scratch) as folder:
                         editable = Path(folder) / "editable.pdf"
                         unlock_pdf(source, editable, password, remove_signatures=signed)
-                        return redact(editable, progress)
-                return redact(source, progress)
+                        recognized = redact(editable, progress)
+                else:
+                    recognized = redact(source, progress)
+                return recognized, remaining_values(destination, values, progress) if values else {}
 
-            def done(recognized):
+            def done(result):
+                recognized, remaining = result
+                self.redacted_values = None, []
                 self.redaction_boxes.clear()
                 self.update_labels()
                 self.register_work_document(WorkDocument(destination, destination.name, saved_path=destination))
                 suffix = "" if recognized is None else tr(" · OCR en {0} páginas").format(recognized)
-                self.note(tr("Copia censurada guardada{0}.").format(suffix))
+                self.note(tr("Copia censurada guardada{0}.").format(suffix) + (
+                    " " + tr("Comprobado: no queda ninguno de los {0} textos marcados.").format(len(values)) if values and not remaining else ""))
+                if remaining:
+                    self.warn_remaining(remaining)
 
             self.start_job(tr("Creando copia censurada…"), process, done,
                            progress_label=tr("Borrando zonas y reconociendo texto") if use_ocr else tr("Procesando página"),
@@ -5673,6 +5755,7 @@ class PDFiu(QMainWindow):
         self.search_accents.setVisible(mode == "search")
         self.search_advanced.setVisible(mode == "search")
         self.search_run_btn.setVisible(mode == "search")
+        self.search_private_btn.setVisible(mode == "search")
         self.search_summary.setVisible(mode == "search")
         self.comment_filter.setVisible(mode == "comments")
         self.comment_kind_filter.setVisible(mode == "comments")

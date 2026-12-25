@@ -75,6 +75,7 @@ ICON_NAMES = {
     "rail-layers": "layer",
     "rail-comments": "comment_text",
     "rail-signatures": "document_signature",
+    "rail-summary": "document_text",
     "rail-fit": "document_fit",
     "rail-previous": "chevron_up",
     "rail-next": "chevron_down",
@@ -983,6 +984,7 @@ QLabel#fileState { color: #8f662e; font-size: 12px; }
 QFrame#redactionStrip { background: #fff6e6; border-bottom: 1px solid #e5cc9e; }
 QFrame#redactionStrip QLabel { color: #6b4414; background: transparent; }
 QLabel#muted { color: #516472; }
+QLabel#hiddenText { color: #6b4300; background: #fff3d6; padding: 8px 10px; border-radius: 6px; }
 QTextBrowser#signatureDetails { background: #fff; border: 1px solid #dce6e1; border-radius: 8px; }
 QLabel#panelLabel { color: #516472; font-size: 12px; font-weight: 600; }
 QLabel#toolHeading, QLabel#resultHeading { color: #182a3d; font-size: 16px; font-weight: 650; }
@@ -1039,10 +1041,15 @@ QLineEdit:focus, QTextEdit:focus, QPlainTextEdit:focus, QComboBox:focus, QSpinBo
 QComboBox { padding-right: 26px; }
 QComboBox::drop-down { border: 0; width: 24px; subcontrol-origin: padding; subcontrol-position: top right; }
 QCheckBox, QRadioButton { spacing: 8px; color: #182a3d; background: transparent; }
-QCheckBox::indicator { width: 16px; height: 16px; border: 1px solid #8fa69d; border-radius: 4px; background: #fff; }
-QCheckBox::indicator:hover { border-color: #317f72; }
-QCheckBox::indicator:checked { background: #317f72; border-color: #317f72; }
-QCheckBox::indicator:disabled { background: #eef2f0; border-color: #d2dcd8; }
+QCheckBox::indicator, QTreeWidget#privateData::indicator { width: 16px; height: 16px; border: 1px solid #8fa69d; border-radius: 4px; background: #fff; }
+QCheckBox::indicator:hover, QTreeWidget#privateData::indicator:hover { border-color: #317f72; }
+QCheckBox::indicator:checked, QTreeWidget#privateData::indicator:checked { background: #317f72; border-color: #317f72; }
+QCheckBox::indicator:disabled, QTreeWidget#privateData::indicator:disabled { background: #eef2f0; border-color: #d2dcd8; }
+QCheckBox::indicator:indeterminate, QTreeWidget#privateData::indicator:indeterminate {
+    border-color: #317f72; background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #317f72, stop:0.4 #317f72, stop:0.41 #ffffff, stop:0.59 #ffffff, stop:0.6 #317f72, stop:1 #317f72);
+}
+QTreeWidget#privateData::item { padding: 5px 0; }
+QTreeWidget#privateData QHeaderView::section { padding: 6px 8px; border: 0; border-bottom: 1px solid #e0e8e3; background: #f8faf9; color: #516472; }
 QRadioButton::indicator { width: 16px; height: 16px; border: 1.5px solid #9db0a8; border-radius: 9px; background: #fff; }
 QRadioButton::indicator:hover { border-color: #317f72; }
 QRadioButton::indicator:checked {
@@ -1127,7 +1134,7 @@ QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: trans
 """
 STYLE += f'''
 QComboBox::down-arrow {{ image: url("{(ICON_PATH / "chevron_down_16_regular.svg").as_posix()}"); width: 14px; height: 14px; }}
-QCheckBox::indicator:checked {{ image: url("{(ICON_PATH / "checkmark_white_16.svg").as_posix()}"); }}
+QCheckBox::indicator:checked, QTreeWidget#privateData::indicator:checked {{ image: url("{(ICON_PATH / "checkmark_white_16.svg").as_posix()}"); }}
 QSpinBox, QDoubleSpinBox {{ padding: 4px 26px 4px 6px; }}
 QSpinBox QLineEdit, QDoubleSpinBox QLineEdit {{ padding: 0 4px 0 6px; border: 0; background: transparent; }}
 QSpinBox::up-button, QDoubleSpinBox::up-button {{
@@ -1259,6 +1266,7 @@ QLabel#fileState { color: #fbbf24; font-size: 12px; }
 QFrame#redactionStrip { background: #332614; border-bottom: 1px solid #6b4c1d; }
 QFrame#redactionStrip QLabel { color: #fde68a; background: transparent; }
 QLabel#muted { color: #8b9bb0; }
+QLabel#hiddenText { color: #f5d48a; background: #3a2e12; padding: 8px 10px; border-radius: 6px; }
 QTextBrowser#signatureDetails { background: #161b22; border: 1px solid #2b3440; border-radius: 8px; color: #e6edf3; }
 QLabel#panelLabel { color: #9fb0c4; font-size: 12px; font-weight: 600; }
 QLabel#toolHeading, QLabel#resultHeading { color: #f0f6fc; font-size: 16px; font-weight: 650; }
@@ -1372,10 +1380,15 @@ QLineEdit:focus, QTextEdit:focus, QPlainTextEdit:focus, QComboBox:focus, QSpinBo
 QComboBox { padding-right: 26px; }
 QComboBox::drop-down { border: 0; width: 24px; subcontrol-origin: padding; subcontrol-position: top right; }
 QCheckBox, QRadioButton { spacing: 8px; color: #e6edf3; background: transparent; }
-QCheckBox::indicator { width: 16px; height: 16px; border: 1px solid #55667a; border-radius: 4px; background: #141920; }
-QCheckBox::indicator:hover { border-color: #4fb39d; }
-QCheckBox::indicator:checked { background: #2f7d6d; border-color: #4fb39d; }
-QCheckBox::indicator:disabled { background: #1b2028; border-color: #2b3440; }
+QCheckBox::indicator, QTreeWidget#privateData::indicator { width: 16px; height: 16px; border: 1px solid #55667a; border-radius: 4px; background: #141920; }
+QCheckBox::indicator:hover, QTreeWidget#privateData::indicator:hover { border-color: #4fb39d; }
+QCheckBox::indicator:checked, QTreeWidget#privateData::indicator:checked { background: #2f7d6d; border-color: #4fb39d; }
+QCheckBox::indicator:disabled, QTreeWidget#privateData::indicator:disabled { background: #1b2028; border-color: #2b3440; }
+QCheckBox::indicator:indeterminate, QTreeWidget#privateData::indicator:indeterminate {
+    border-color: #4fb39d; background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #2f7d6d, stop:0.4 #2f7d6d, stop:0.41 #ffffff, stop:0.59 #ffffff, stop:0.6 #2f7d6d, stop:1 #2f7d6d);
+}
+QTreeWidget#privateData::item { padding: 5px 0; }
+QTreeWidget#privateData QHeaderView::section { padding: 6px 8px; border: 0; border-bottom: 1px solid #2b3440; background: #1b2028; color: #9fb0c2; }
 QRadioButton::indicator { width: 16px; height: 16px; border: 1.5px solid #4d5c70; border-radius: 9px; background: #141920; }
 QRadioButton::indicator:hover { border-color: #4fb39d; }
 QRadioButton::indicator:checked {
@@ -1463,7 +1476,7 @@ QLabel#linkPill {
 """
 DARK_STYLE += f'''
 QComboBox::down-arrow {{ image: url("{(ICON_PATH / "spin_down_dark.svg").as_posix()}"); width: 12px; height: 12px; }}
-QCheckBox::indicator:checked {{ image: url("{(ICON_PATH / "checkmark_white_16.svg").as_posix()}"); }}
+QCheckBox::indicator:checked, QTreeWidget#privateData::indicator:checked {{ image: url("{(ICON_PATH / "checkmark_white_16.svg").as_posix()}"); }}
 QSpinBox, QDoubleSpinBox {{ padding: 4px 26px 4px 6px; }}
 QSpinBox QLineEdit, QDoubleSpinBox QLineEdit {{ padding: 0 4px 0 6px; border: 0; background: transparent; }}
 QSpinBox::up-button, QDoubleSpinBox::up-button {{

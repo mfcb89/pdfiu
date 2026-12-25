@@ -6,9 +6,14 @@ El formato se basa en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/
 ## [Sin publicar] / [Unreleased]
 
 ### Añadido / Added
-- **Buscar datos privados** (Proteger → Censurar datos): localiza DNI, NIE, CIF, IBAN, tarjetas, Seguridad Social, teléfonos, correos y matrículas sin conexión. Revisas la lista y PDFiu marca las zonas para censurar.
+- **Detectar datos privados automáticamente** (en Proteger → Censurar datos y en el panel de búsqueda): localiza sin conexión 21 tipos de datos y 96 clases por país, idioma o documento. Una sola ventana agrupa cada dato con las veces que sale, muestra cada aparición en su página y recuerda los tipos que no quieres censurar. También encuentra las formas abreviadas de un nombre, lee las páginas escaneadas y permite añadir un texto que falte.
+- **Comprobación de la copia censurada:** al guardarla, PDFiu busca los textos marcados y avisa si alguno aún se puede leer.
 - **Censurar un texto en todo el documento:** marca un nombre en todas las páginas donde aparece. Un clic sobre una marca la quita.
-- **Buscar datos privados con IA** y **Resumir con IA**, opcionales, con el servicio que configures: OpenAI, OpenRouter, NVIDIA, OpenCode Zen, Ollama o cualquier otro compatible. La clave se guarda en el almacén de credenciales del sistema.
+- **Resumir con IA** y ayuda de la IA al buscar datos privados, opcionales, con el servicio que configures: OpenAI, OpenRouter, NVIDIA, OpenCode Zen, Ollama o cualquier otro compatible. La clave se guarda en el almacén de credenciales del sistema.
+
+### Corregido / Fixed
+- **Seguridad:** la copia censurada elimina la copia oculta del texto que llevan algunos PDF, como los burofaxes de Correos. Antes seguía dentro del archivo y otros lectores la dibujaban como manchas en el margen.
+- Buscar y copiar ya no devuelven dos veces el texto de esos PDF.
 
 ## [1.0.5] - 2026-12-25
 

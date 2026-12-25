@@ -1,10 +1,10 @@
-from private_data import PATTERNS, find_private_data
+from private_data import find_private_data, folded, known_values
 from translations import tr
 from search_query import SearchQuery
 
 from contextlib import contextmanager
 from _ctypes import CFuncPtr
-from ctypes import byref, cast, c_double, c_ushort, c_void_p
+from ctypes import byref, cast, c_double, c_int, c_ushort, c_void_p
 from dataclasses import dataclass
 from functools import lru_cache, wraps
 from io import BytesIO
@@ -179,6 +179,8 @@ def document_text(document, index):
             page.close()
             page = None
             page = document[index]
+        # Otherwise search, copy and the AI get the hidden copy of the text as well.
+        hide_collapsed_objects(page.raw)
         with document_text_on_page(page) as content:
             yield content
     finally:
@@ -432,12 +434,14 @@ class PrivateMatch:
     kind: str
     text: str
     boxes: tuple
+    code: str = ""
 
 
 def pages_text(path, indices, progress, *, password=None):
     """Return (page index, text) for the given pages. Pages without a text layer have empty text."""
     result = []
     with pdfium_reader(path, password=password) as document:
+        indices = range(len(document)) if indices is None else indices
         for position, index in enumerate(indices):
             progress(position + 1, len(indices))
             with document_text(document, index) as content:
@@ -445,9 +449,12 @@ def pages_text(path, indices, progress, *, password=None):
     return result
 
 
-def locate_private_data(path, progress, *, extra=(), patterns=PATTERNS, password=None):
+def locate_private_data(path, progress, *, extra=(), kinds=None, password=None):
     """Return the private data found and the pages without text, which nobody has checked."""
     matches, unread = [], []
+    # A name introduced once as "D. Eustaquio Prado Gil" also has to be found where it says "Prado Gil" or "E. Prado".
+    known = {value for _, text in pages_text(path, None, progress, password=password) for value in known_values(text, kinds)}
+    extra = [*extra, *known]
     with pdfium_reader(path, password=password) as document:
         for index in range(len(document)):
             progress(index + 1, len(document))
@@ -457,15 +464,76 @@ def locate_private_data(path, progress, *, extra=(), patterns=PATTERNS, password
                     unread.append(index)
                     continue
                 utf16 = len(text.encode("utf-16-le")) != len(text) * 2
-                for finding in find_private_data(text, extra, patterns):
+                for finding in find_private_data(text, extra, kinds):
                     located = search_character_range(content, text, finding.start, finding.end, utf16)
                     boxes = []
                     for position in range(content.count_rects(*located) if located else 0):
                         x1, y1, x2, y2 = content.get_rect(position)
-                        boxes.append((min(x1, x2) - 1, min(y1, y2) - 1, max(x1, x2) + 1, max(y1, y2) + 1))
+                        x1, y1, x2, y2 = min(x1, x2) - 1, min(y1, y2) - 1, max(x1, x2) + 1, max(y1, y2) + 1
+                        # Text read by OCR comes word by word. One value on one line is one mark.
+                        if boxes:
+                            left, bottom, right, top = boxes[-1]
+                            height = min(top - bottom, y2 - y1)
+                            if min(top, y2) - max(bottom, y1) > height / 2 and -height < x1 - right < height:
+                                x1, y1, x2, y2 = min(left, x1), min(bottom, y1), max(right, x2), max(top, y2)
+                                boxes.pop()
+                        boxes.append((x1, y1, x2, y2))
                     value = " ".join(sanitize_copied_text(text[finding.start:finding.end]).split())
-                    matches.append(PrivateMatch(index, finding.kind, value, tuple(boxes)))
+                    matches.append(PrivateMatch(index, finding.kind, value, tuple(boxes), finding.code))
     return matches, unread
+
+
+def remaining_values(path, values, progress):
+    """Return {value: pages} for the values that can still be read in a finished copy, or in its name (page None)."""
+    result = {}
+    texts = [*pages_text(path, None, progress), (None, re.sub(r"[_\W]+", " ", Path(path).stem))]
+    for index, text in texts:
+        if text:
+            for item in find_private_data(text, [("other", value) for value in values], ()):
+                result.setdefault(" ".join(folded(text[item.start:item.end]).split()), set()).add(index)
+    names = {" ".join(folded(value).split()): value for value in values}
+    return {names.get(value, value): pages for value, pages in result.items()}
+
+
+def hidden_text(path, indices, progress, *, password=None):
+    """Return (page index, text) for text that a reader cannot see: same color as its background, covered, tiny, or off the page.
+
+    Compare with the rendered page instead of the PDF attributes, so the invisible text over a scan is not hidden.
+    """
+    # ponytail: text hidden right under visible text looks visible here. Compare both texts with OCR if that ever matters.
+    result = []
+    with pdfium_reader(path, password=password) as document:
+        for position, index in enumerate(indices):
+            progress(position + 1, len(indices))
+            with document_text(document, index) as content:
+                count = content.count_rects()
+                if not count:
+                    continue
+                page = content.page
+                scale = min(1.5, 2500 / max(page.get_size()))
+                bitmap = page.render(scale=scale, draw_annots=True)
+                image = bitmap.to_pil().convert("RGB")
+                bitmap.close()
+                found = []
+                for number in range(count):
+                    x1, y1, x2, y2 = content.get_rect(number)
+                    corners = []
+                    for x, y in ((x1, y1), (x2, y2)):
+                        px, py = c_int(), c_int()
+                        pdfium.raw.FPDF_PageToDevice(page.raw, 0, 0, *image.size, 0, x, y, byref(px), byref(py))
+                        corners.append((px.value, py.value))
+                    (left, right), (top, bottom) = map(sorted, zip(*corners))
+                    box = max(0, left), max(0, top), min(image.width, right + 1), min(image.height, bottom + 1)
+                    visible = box[0] < box[2] and box[1] < box[3] and min(abs(x2 - x1), abs(y2 - y1)) > 1.5
+                    if visible and max(high - low for low, high in image.crop(box).getextrema()) >= 20:
+                        continue
+                    text = " ".join(sanitize_copied_text(content.get_text_bounded(x1, y1, x2, y2)).split())
+                    if sum(char.isalpha() for char in text) > 1:
+                        found.append(text)
+                # Drawings leave loose letters behind, so only words of four letters or more count.
+                if sum(map(len, re.findall(r"[^\W\d_]{4,}", " ".join(found)))) >= 20:
+                    result.append((index, " ".join(found)))
+    return result
 
 
 @dataclass(frozen=True)
@@ -1135,7 +1203,11 @@ def signature_plan(reader, page, box, *, all_pages=False):
 
 
 def hide_collapsed_objects(container, *, inside_form=False, depth=0):
-    """Acrobat skips content under a zero-area matrix. PDFium draws its glyphs at a minimum size."""
+    """Acrobat skips content under a zero-area matrix. PDFium draws its glyphs at a minimum size.
+
+    Return whether there was any.
+    """
+    found = False
     raw = pdfium.raw
     count = raw.FPDFFormObj_CountObjects if inside_form else raw.FPDFPage_CountObjects
     item_at = raw.FPDFFormObj_GetObject if inside_form else raw.FPDFPage_GetObject
@@ -1149,8 +1221,19 @@ def hide_collapsed_objects(container, *, inside_form=False, depth=0):
         matrix = raw.FS_MATRIX()
         if raw.FPDFPageObj_GetMatrix(item, byref(matrix)) and abs(matrix.a * matrix.d - matrix.b * matrix.c) < 1e-12:
             raw.FPDFPageObj_SetIsActive(item, False)
+            found = True
         elif kind == raw.FPDF_PAGEOBJ_FORM and depth < 5:
-            hide_collapsed_objects(item, inside_form=True, depth=depth + 1)
+            found |= hide_collapsed_objects(item, inside_form=True, depth=depth + 1)
+    return found
+
+
+def page_has_collapsed_content(document, index):
+    release_page(document)
+    page = document[index]
+    try:
+        return hide_collapsed_objects(page.raw)
+    finally:
+        page.close()
 
 
 def release_page(document):
@@ -1218,6 +1301,41 @@ def render_page_tile(document, index, scale, bounds, *, annotations=True):
         return image if image.mode == "RGB" else image.convert("RGB")
     finally:
         bitmap.close()
+
+
+def render_around(document, index, boxes, width, height, zoom):
+    """Render at most width x height pixels around some PDF boxes. Return the image and the boxes in its pixels."""
+    page = loaded_page(document, index)
+    page_width, page_height = page.get_size()
+
+    def device(scale):
+        size = ceil(page_width * scale), ceil(page_height * scale)
+        result = []
+        for x1, y1, x2, y2 in boxes:
+            corners = []
+            for x, y in ((x1, y1), (x2, y2)):
+                px, py = c_int(), c_int()
+                pdfium.raw.FPDF_PageToDevice(page.raw, 0, 0, *size, 0, x, y, byref(px), byref(py))
+                corners.append((px.value, py.value))
+            xs, ys = zip(*corners)
+            result.append((min(xs), min(ys), max(xs), max(ys)))
+        return size, result
+
+    scale = 1.2 * zoom
+    size, rects = device(scale)
+    # A long address must fit with some text around it.
+    needed = max((max(r[2] for r in rects) - min(r[0] for r in rects)) * 1.15 / width,
+                 (max(r[3] for r in rects) - min(r[1] for r in rects)) * 1.5 / height)
+    if needed > 1:
+        size, rects = device(scale := scale / needed)
+    bounds = []
+    for low, high, room, full in ((min(r[0] for r in rects), max(r[2] for r in rects), width, size[0]),
+                                  (min(r[1] for r in rects), max(r[3] for r in rects), height, size[1])):
+        start = max(0, min((low + high - room) // 2, full - room))
+        bounds.append((start, min(full, start + room)))
+    (left, right), (top, bottom) = bounds
+    image = render_page_tile(document, index, scale, (left, top, right, bottom))
+    return image, tuple((x1 - left, y1 - top, x2 - left, y2 - top) for x1, y1, x2, y2 in rects)
 
 
 def save_writer(writer, destination):
@@ -2481,6 +2599,55 @@ def drop_unused_resources(holder, content, hidden, done=None):
     holder[NameObject("/Resources")] = trimmed
 
 
+def _flat(operands):
+    a, b, c, d = map(float, operands[:4])
+    return abs(a * d - b * c) < 1e-12
+
+
+def strip_collapsed_content(content, resources, removed, depth=0):
+    """Delete what `hide_collapsed_objects` hides. Return the kept operations, or None if nothing changed."""
+    entries = resources.get("/XObject", DictionaryObject()).get_object()
+    kept, saved, changed = [], [], False
+    collapsed = flat_text = False
+    for operands, operator in content.operations:
+        if operator == b"q":
+            saved.append(collapsed)
+        elif operator == b"Q":
+            collapsed = saved.pop() if saved else False
+        elif operator == b"cm":
+            collapsed |= _flat(operands)
+        elif operator == b"BT":
+            flat_text = False
+        elif operator == b"Tm":
+            flat_text = _flat(operands)
+        elif operator in (b"Tj", b"TJ", b"'", b'"') and (collapsed or flat_text):
+            changed = True
+            if operator == b'"':
+                kept += [([operands[0]], b"Tw"), ([operands[1]], b"Tc")]
+            if operator in (b"'", b'"'):
+                kept.append(([], b"T*"))
+            continue
+        elif operator == b"Do" and operands[0] in entries:
+            form = entries[operands[0]].get_object()
+            if form.get("/Subtype") == "/Form":
+                if collapsed or _flat(form.get("/Matrix", (1, 0, 0, 1))):
+                    removed.add(getattr(entries.raw_get(operands[0]), "idnum", None))
+                    changed = True
+                    continue
+                if depth < 5:
+                    inner = ContentStream(form, None)
+                    operations = strip_collapsed_content(inner, form.get("/Resources", resources).get_object(), removed, depth + 1)
+                    if operations is not None:
+                        inner.operations = operations
+                        replacement = DecodedStreamObject()
+                        replacement.update({key: value for key, value in form.items()
+                                            if key not in ("/Filter", "/DecodeParms", "/Length")})
+                        replacement.set_data(inner.get_data())
+                        entries[operands[0]] = replacement
+        kept.append((operands, operator))
+    return kept if changed else None
+
+
 def redact_copy(source, destination, page_boxes, progress):
     from PIL import ImageDraw
     from reportlab.lib.utils import ImageReader
@@ -2502,8 +2669,16 @@ def redact_copy(source, destination, page_boxes, progress):
             progress(index + 1, len(reader.pages))
             boxes = page_boxes.get(index)
             if not boxes:
-                if hidden:
-                    drop_unused_resources(page, page.get_contents(), hidden)
+                removed = set(hidden)
+                content = page.get_contents()
+                if page_has_collapsed_content(document, index) and content is not None:
+                    # The hidden copy of the text would keep the data and other readers draw it as smudges.
+                    operations = strip_collapsed_content(content, page.get("/Resources", DictionaryObject()).get_object(), removed)
+                    if operations is not None:
+                        content.operations = operations
+                        page[NameObject("/Contents")] = content
+                if removed:
+                    drop_unused_resources(page, content, removed)
                 writer.add_page(page, excluded_keys=excluded)
                 continue
             image, coords = render_page(document, index, dpi=200, with_coordinates=True)

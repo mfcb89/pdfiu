@@ -86,6 +86,33 @@ class PdfRegressionTests(unittest.TestCase):
                 blank = self.ops.render_page(document, 0, dpi=72).convert("L").getextrema() == (255, 255)
             self.assertEqual(blank, expected, matrix)
 
+    def test_redacted_copy_and_search_drop_the_collapsed_copy_of_the_text(self):
+        from pypdf import PdfReader, PdfWriter
+        from pypdf.generic import DictionaryObject, NameObject
+
+        original = PdfReader(text_pdf(self.folder / "text.pdf", 2))
+        writer = PdfWriter()
+        for source_page in original.pages:
+            page = writer.add_blank_page(400, 400)
+            forms = DictionaryObject()
+            for name in ("/V", "/G"):
+                form = source_page.get_contents().clone(writer)
+                form.update({NameObject("/Type"): NameObject("/XObject"), NameObject("/Subtype"): NameObject("/Form"),
+                             NameObject("/BBox"): source_page.mediabox, NameObject("/Resources"): source_page["/Resources"].clone(writer)})
+                forms[NameObject(name)] = writer._add_object(form)
+            set_page(writer, page, b"q 1 0 0 1 0 0 cm /V Do Q q 0 0 0 1 0 0 cm /G Do Q", forms)
+        source, target = self.folder / "ghost.pdf", self.folder / "redacted.pdf"
+        writer.write(source)
+        found = self.ops.locate_private_data(source, lambda *_: None, extra=[("other", "Página 2")], kinds=())[0]
+        self.assertEqual([(item.page, len(item.boxes)) for item in found], [(1, 1)])
+        self.ops.redact_copy(source, target, {0: ((10, 10, 20, 20),)}, lambda *_: None)
+        page = PdfReader(target).pages[1]
+        self.assertEqual(page.extract_text().count("Página 2"), 1)
+        self.assertEqual(list(page["/Resources"]["/XObject"]), ["/V"])
+        with self.ops.pdfium_reader(target) as document:
+            self.assertFalse(self.ops.page_has_collapsed_content(document, 1))
+            self.assertEqual(document[1].render(scale=1).to_pil().convert("L").crop((0, 0, 100, 400)).getextrema(), (255, 255))
+
     def test_redaction_drops_images_listed_in_shared_resources(self):
         from pypdf import PdfReader, PdfWriter
         from pypdf.generic import DictionaryObject, NameObject
