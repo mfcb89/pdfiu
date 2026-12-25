@@ -1523,6 +1523,7 @@ def apply_theme(application, preference="system"):
         palette.setColor(QPalette.ColorRole.Highlight, QColor("#1d3c35"))
         palette.setColor(QPalette.ColorRole.HighlightedText, QColor("#8ff0d4"))
         palette.setColor(QPalette.ColorRole.PlaceholderText, QColor("#8b9bb0"))
+        palette.setColor(QPalette.ColorRole.Link, QColor("#8ff0d4"))
         application.setPalette(palette)
         application.setStyleSheet(DARK_STYLE)
     else:

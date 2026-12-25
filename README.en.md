@@ -15,7 +15,7 @@ An open-source PDF reader and editor created by **mfcb89**, built as a lightweig
 
 ## Why PDFiu
 
-- **100% local, zero cloud, no account:** your PDFs never leave your computer. Unlocking, irreversible redaction, digital & visual signing, offline OCR, and compression run locally with no daily task limits.
+- **100% local, zero cloud, no account:** your PDFs never leave your computer unless you turn on the optional AI features with your own key. Unlocking, irreversible redaction, digital & visual signing, offline OCR, and compression run locally with no daily task limits.
 - **One-time purchase after a 15-day full trial:** no monthly subscriptions, no upgrade popups, and no paywalled everyday features.
 - **Complete lightweight toolkit (~92 MB):** estimate compression savings before saving and compare side by side at 100%, sign with certificates (single or batch) or visual `PNG`/`JPG`/`PDF` signatures, compare two PDFs visually (documents, images, or drawings), run unlimited offline OCR, and export to Word, Excel, and Markdown.
 - **Sustainable open source:** the full source code is public under the MIT License and can be built and run for free. The official Microsoft Store package funds ongoing development and updates.
@@ -39,7 +39,7 @@ An open-source PDF reader and editor created by **mfcb89**, built as a lightweig
 | **Compress PDF** | **3 simple presets** (*Low*, *Recommended*, *Extreme*) plus **Advanced options**: **estimate beforehand whether you'll save space**, compress `RGB`, `ICCBased`, `CMYK`, `JPEG2000`, and transparent (`SMask`) images, optional grayscale conversion, bloat/thumbnail/metadata cleanup, and **100% side-by-side visual comparison** before saving. |
 | **Edit & annotate** | Edit supported text, add new text, fill and flatten **AcroForm** fields, headers, footers, and page numbering; highlights, underlines, sticky notes, shapes, and filterable annotations panel. |
 | **Sign (certificate & visual)** | **PAdES (RSA & ECDSA)** single or **batch signing** with Windows certificates or `.pfx`/`.p12` files, **visual signatures from `PNG`, `JPG`, `WebP`, or `PDF`** with automatic white-background removal, and card-based signature explorer with integrity verification. |
-| **Protect & privacy** | **Offline PDF unlock without subscriptions**, **AES-256** password protection, **true irreversible redaction** (removes underlying content with optional OCR), and **clean metadata-free copy for sharing**. |
+| **Protect & privacy** | **Offline PDF unlock without subscriptions**, **AES-256** password protection, **true irreversible redaction** (removes underlying content with optional OCR), **private data search** (Spanish IDs, IBAN, phone numbers…), and **clean metadata-free copy for sharing**. |
 | **Offline OCR & export** | **Unlimited offline OCR** in English and Spanish (Tesseract). Export to **Word (`.docx`)**, **Excel (`.xlsx`)**, **CSV**, **Markdown (`.md`)** with preview, **TXT**, **PNG**, **PDF/A**, and **copy page as image** (`Ctrl+Shift+C`). |
 | **Compare PDFs, drawings & print** | **Compare two PDFs visually** (documents, images, or drawings) side by side, overlaid, or with color-coded diffs; calibrate `1:N` scales and measure lengths, perimeters, and areas. Print preview with actual size, tiled sheets, and booklets. |
 

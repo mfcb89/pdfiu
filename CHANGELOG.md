@@ -3,6 +3,12 @@
 Todos los cambios relevantes de PDFiu se documentan en este archivo.
 El formato se basa en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y el proyecto usa versionado semántico (`MAJOR.MINOR.PATCH`).
 
+## [Sin publicar] / [Unreleased]
+
+### Añadido / Added
+- **Buscar datos privados** (Proteger → Censurar datos): localiza DNI, NIE, CIF, IBAN, tarjetas, Seguridad Social, teléfonos, correos y matrículas sin conexión. Revisas la lista y PDFiu marca las zonas para censurar.
+- **Buscar datos privados con IA** y **Resumir con IA**, opcionales, con el servicio que configures: OpenAI, OpenRouter, NVIDIA, OpenCode Zen, Ollama o cualquier otro compatible. La clave se guarda en el almacén de credenciales del sistema.
+
 ## [1.0.5] - 2026-12-25
 
 ### Añadido / Added

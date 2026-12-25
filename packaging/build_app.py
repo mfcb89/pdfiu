@@ -77,8 +77,9 @@ def main():
     ]
     for package in ("pypdfium2", "pypdfium2_raw", "pypdfium2_cfg", "tesserocr"):
         command.extend(("--collect-all", package))
-    for package in ("python-docx", "openpyxl", "et-xmlfile", "pdfplumber", "pdfminer.six"):
+    for package in ("python-docx", "openpyxl", "et-xmlfile", "pdfplumber", "pdfminer.six", "keyring"):
         command.extend(("--copy-metadata", package))
+    command.extend(("--collect-submodules", "keyring.backends"))
     for source, destination in (
         (ROOT / "assets", "assets"),
         (ROOT / "LEEME.md", "."),

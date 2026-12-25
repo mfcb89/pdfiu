@@ -1,3 +1,4 @@
+from private_data import find_private_data
 from translations import tr
 from search_query import SearchQuery
 
@@ -423,6 +424,48 @@ def search_document(path, query, progress, limit=1000, *, match_accents=False, i
                     if len(matches) >= limit or interrupted():
                         return matches
     return matches
+
+
+@dataclass(frozen=True)
+class PrivateMatch:
+    page: int
+    kind: str
+    text: str
+    boxes: tuple
+
+
+def pages_text(path, indices, progress, *, password=None):
+    """Return (page index, text) for the given pages. Pages without a text layer have empty text."""
+    result = []
+    with pdfium_reader(path, password=password) as document:
+        for position, index in enumerate(indices):
+            progress(position + 1, len(indices))
+            with document_text(document, index) as content:
+                result.append((index, extract_text_range(content).strip()))
+    return result
+
+
+def locate_private_data(path, progress, *, extra=(), password=None):
+    """Return the private data found and the pages without text, which nobody has checked."""
+    matches, unread = [], []
+    with pdfium_reader(path, password=password) as document:
+        for index in range(len(document)):
+            progress(index + 1, len(document))
+            with document_text(document, index) as content:
+                text = content.get_text_range()
+                if not text.strip():
+                    unread.append(index)
+                    continue
+                utf16 = len(text.encode("utf-16-le")) != len(text) * 2
+                for finding in find_private_data(text, extra):
+                    located = search_character_range(content, text, finding.start, finding.end, utf16)
+                    boxes = []
+                    for position in range(content.count_rects(*located) if located else 0):
+                        x1, y1, x2, y2 = content.get_rect(position)
+                        boxes.append((min(x1, x2) - 1, min(y1, y2) - 1, max(x1, x2) + 1, max(y1, y2) + 1))
+                    value = " ".join(sanitize_copied_text(text[finding.start:finding.end]).split())
+                    matches.append(PrivateMatch(index, finding.kind, value, tuple(boxes)))
+    return matches, unread
 
 
 @dataclass(frozen=True)

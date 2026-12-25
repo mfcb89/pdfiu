@@ -31,7 +31,7 @@ TOOL_HINTS = {
     'Añadir nota': 'Añade una nota de revisión al PDF. También admite varios archivos seleccionados.',
     'Formas': 'Elige un rectángulo, óvalo, línea o flecha y dibújalo en la página.',
     'Panel de anotaciones': 'Muestra las notas y formas del documento para localizarlas, editarlas o eliminarlas.',
-    'Censurar datos': 'Marca las zonas que quieres eliminar y después guarda una copia censurada.',
+    'Censurar datos': 'Busca datos privados o marca a mano las zonas que quieres eliminar. Después guarda una copia censurada.',
     'Poner contraseña…': 'Protege una copia del PDF con una contraseña.',
     'Medir plano': 'Calibra con dos puntos y una distancia real, o introduce la escala. Después mide distancias, perímetros y áreas.',
     'Superficies': 'Consulta las áreas dibujadas en el plano, sus colores y sus medidas.',
