@@ -20,6 +20,8 @@ from pdfiu_ui import icon
 from pdfiu_views import PageView, as_qimage, button
 from translations import tr
 
+THUMBNAILS_PER_TURN = 6
+
 
 class CompressionPreview(QDialog):
     def __init__(self, parent, original, compressed, page=0):
@@ -1277,14 +1279,14 @@ class OrganizePagesDialog(QDialog):
         if not pending:
             return
         with pdfium_reader(self.path, password=self.password) as document:
-            for item, orig in pending[:36]:
+            for item, orig in pending[:THUMBNAILS_PER_TURN]:
                 image = render_page(document, orig, width=220)
                 pixmap = QPixmap.fromImage(as_qimage(image))
                 self.base_pixmaps[orig] = pixmap
                 angle = self.rotations.get(orig, 0)
                 shown = pixmap.transformed(QTransform().rotate(angle), Qt.TransformationMode.SmoothTransformation) if angle else pixmap
                 item.setIcon(QIcon(shown))
-        if len(pending) > 36:
+        if len(pending) > THUMBNAILS_PER_TURN:
             self._thumb_timer.start()
 
     def update_thumb_size(self, size):

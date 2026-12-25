@@ -588,12 +588,13 @@ class PageNavigator(QWidget):
         self.page = QRectF()
         self.visible = QRectF()
         self.preview = QPixmap()
-        self.preview_item = None
+        self.preview_key = None
         self.drag_offset = None
 
     def show_position(self, item, page, visible):
-        if item is not self.preview_item:
-            self.preview_item = item
+        key = item.pixmap().cacheKey() if item else None
+        if key != self.preview_key:
+            self.preview_key = key
             self.preview = item.pixmap().scaled(384, 240, Qt.AspectRatioMode.KeepAspectRatio,
                                                 Qt.TransformationMode.SmoothTransformation) if item else QPixmap()
         if page != self.page:

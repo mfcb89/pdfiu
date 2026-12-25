@@ -82,7 +82,7 @@ def interrupted_sessions(directory):
 
 def retain_unrecovered(manifest, records):
     if not records:
-        manifest.unlink(missing_ok=True)
+        discard_session(manifest)
         return
     journal = json.loads(manifest.read_text(encoding="utf-8"))
     journal["documents"] = records

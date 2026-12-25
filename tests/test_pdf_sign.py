@@ -159,6 +159,41 @@ def _create_free_gen0_xref_pdf(source, destination):
     Path(destination).write_bytes(bytes(out))
 
 
+def _create_orphaned_generation_xref_pdf(destination, pages=2):
+    from pyhanko.pdf_utils.reader import PdfFileReader
+    from pypdf import PdfWriter
+
+    writer = PdfWriter()
+    for _ in range(pages):
+        writer.add_blank_page(595, 842)
+    buf = io.BytesIO()
+    writer.write(buf)
+    base = buf.getvalue()
+
+    reader = PdfFileReader(io.BytesIO(base))
+    size = int(reader.trailer["/Size"])
+    root_ref = reader.trailer.raw_get("/Root")
+    prev_startxref = reader.last_startxref
+
+    out = bytearray(base)
+    if not out.endswith(b"\n"):
+        out += b"\n"
+    obj_pos = len(out)
+    out += f"{size} 1 obj\n<< /OrphanTest true >>\nendobj\n".encode("ascii")
+    xref_pos = len(out)
+    out += (
+        f"xref\n"
+        f"{size} 1\n"
+        f"{obj_pos:010d} 00001 n \n"
+        f"trailer\n"
+        f"<< /Size {size + 1} /Root {root_ref.idnum} {root_ref.generation} R /Prev {prev_startxref} >>\n"
+        f"startxref\n"
+        f"{xref_pos}\n"
+        f"%%EOF\n"
+    ).encode("ascii")
+    Path(destination).write_bytes(bytes(out))
+
+
 @unittest.skipUnless(HAS_SIGN_DEPS, "Signing dependencies not installed in this environment")
 class PdfSignTests(unittest.TestCase):
     @classmethod
@@ -346,6 +381,32 @@ class PdfSignTests(unittest.TestCase):
             with self.assertRaises(ValueError) as ctx:
                 self.pdf_sign.sign_with(signed_bad, root / "should_fail.pdf", 0, (60, 200, 260, 280), signer)
             self.assertIn("tabla de referencias", str(ctx.exception))
+
+    def test_sign_orphaned_generation_xref_pdf(self):
+        from pyhanko.pdf_utils.incremental_writer import IncrementalPdfFileWriter
+        from pyhanko.pdf_utils.misc import PdfStrictReadError
+        from pyhanko.sign.validation import SignatureCoverageLevel
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            src = root / "orphaned_gen.pdf"
+            _create_orphaned_generation_xref_pdf(src, pages=2)
+
+            with open(src, "rb") as stream:
+                with self.assertRaises(PdfStrictReadError) as ctx:
+                    IncrementalPdfFileWriter(stream)
+            self.assertIn("orphaned generation", str(ctx.exception))
+
+            pfx = root / "cert.pfx"
+            _create_test_pfx(pfx, "clave-prueba")
+            signer = self.pdf_sign.load_signer(pfx=str(pfx), password="clave-prueba")
+
+            signed = root / "signed_orphaned_gen.pdf"
+            self.pdf_sign.sign_pages(src, signed, {0: (60, 60, 260, 140), 1: (60, 60, 260, 140)}, signer, lambda *_: None)
+            self._assert_strict_signatures(
+                signed,
+                (SignatureCoverageLevel.ENTIRE_REVISION, SignatureCoverageLevel.ENTIRE_FILE),
+            )
 
 
 if __name__ == "__main__":

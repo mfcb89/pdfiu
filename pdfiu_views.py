@@ -31,6 +31,7 @@ from tool_help import tool_hint
 from translations import tr
 
 
+IN_MEMORY_BYTES = 64 * 1024 * 1024
 SEARCH_PAGE_COUNT_ROLE = Qt.ItemDataRole.UserRole + 3
 
 
@@ -1378,6 +1379,7 @@ class ContinuousPageView(PageView):
         self.search_items = {}
         self.active_index = None
         self.positioning = False
+        self.jump_position = None
         self._pdfium_cm = None
         self._pdfium_doc = None
         self._pdfium_key = None
@@ -1396,7 +1398,9 @@ class ContinuousPageView(PageView):
         if self._pdfium_doc is not None and self._pdfium_key == key:
             return self._pdfium_doc
         self.close_pdfium_document()
-        cm = pdfium_reader(self.source, password=self.password)
+        # An open handle stops Windows from replacing the file, even from another program.
+        in_memory = Path(self.source).stat().st_size <= IN_MEMORY_BYTES
+        cm = pdfium_reader(self.source, password=self.password, in_memory=in_memory)
         doc = cm.__enter__()
         self._pdfium_cm = cm
         self._pdfium_doc = doc
@@ -1531,7 +1535,8 @@ class ContinuousPageView(PageView):
 
     def zoom(self, factor, *, at_mouse=False):
         super().zoom(factor, at_mouse=at_mouse)
-        self.schedule_pages()
+        # zoom_render draws the pages once the wheel stops.
+        self.scroll_render.stop()
 
     def set_two_page(self, enabled):
         enabled = bool(enabled)
@@ -1576,6 +1581,10 @@ class ContinuousPageView(PageView):
         rect = self.spread_rect(index)
         visible = self.viewport().height() / self.transform().m11()
         self.centerOn(rect.center().x(), min(rect.center().y(), rect.top() - 9 + visible/2))
+        self.jump_position = self.scroll_position()
+
+    def scroll_position(self):
+        return self.verticalScrollBar().value(), self.transform().m11()
 
     def jump(self, index):
         self.positioning = True
@@ -1693,17 +1702,16 @@ class ContinuousPageView(PageView):
         self.close_pdfium_document()
         self.source = path
         self.password = password
-        for key in [k for k in self.tiles if k[0] == index]:
+        for key in list(self.tiles):
             self.scene().removeItem(self.tiles.pop(key))
-        if index in self.rendered:
-            item, coords, _ = self.rendered[index]
-            self.rendered[index] = (item, coords, 0)
+        # A field can also appear on other pages.
+        for page, (item, coords, _) in self.rendered.items():
+            self.rendered[page] = (item, coords, 0)
         self.render_items((index,))
         if index in self.rendered:
             self.image_item, coords, self.rendered_width = self.rendered[index]
             self.text_source = self.source, index, coords
-            if self.tiles:
-                self.render_visible()
+            self.render_visible()
             return coords
         return None
 
@@ -1714,6 +1722,10 @@ class ContinuousPageView(PageView):
         first = bisect_right(self.bottoms, visible.top())
         last = bisect_left(self.tops, visible.bottom())
         index = min(len(self.frames)-1, bisect_right(self.bottoms, visible.center().y()))
+        # With several rows on screen, the requested page is not always the one in the middle.
+        if self.active_index is not None and (self.bottoms[self.active_index] == self.bottoms[index]
+                                              or self.scroll_position() == self.jump_position):
+            index = self.active_index
         shown = set(range(first, last)) | {index}
         if self._large_document:
             keep = set(shown)

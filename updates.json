@@ -1,5 +1,5 @@
 {
-  "version": "1.0.4",
+  "version": "1.0.5",
   "url": "https://github.com/mfcb89/pdfiu",
-  "notes": "PDFiu 1.0.4: soporte para firmar PDFs con secciones de referencias cruzadas híbridas (/XRefStm) tanto en una página como en múltiples páginas y lotes, normalizando documentos sin firmar para validación estricta y preservando las firmas existentes al contrafirmar."
+  "notes": "PDFiu 1.0.5: la copia censurada ya no puede conservar imágenes de la página original (conviene repetir las censuras hechas con versiones anteriores sobre PDF con imágenes). Además: aviso semanal opcional para usar PDFiu como lector predeterminado, zoom más rápido en planos grandes y correcciones en doble página, firmas, formularios y pestañas."
 }

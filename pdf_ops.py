@@ -2,13 +2,15 @@ from translations import tr
 from search_query import SearchQuery
 
 from contextlib import contextmanager
+from _ctypes import CFuncPtr
 from ctypes import byref, cast, c_double, c_ushort, c_void_p
 from dataclasses import dataclass
-from functools import lru_cache
+from functools import lru_cache, wraps
 from io import BytesIO
 from math import ceil, floor, hypot, sqrt
 from pathlib import Path
 from tempfile import NamedTemporaryFile, TemporaryDirectory
+from threading import RLock
 import os
 import re
 import unicodedata
@@ -19,6 +21,26 @@ from pypdf import PageObject, PdfReader, PdfWriter, Transformation, apply_config
 from pypdf.annotations import Ellipse, Highlight, Line, Polygon, Rectangle, Text
 from pypdf.errors import LimitReachedError, PdfReadError
 from pypdf.generic import ArrayObject, ContentStream, DecodedStreamObject, DictionaryObject, FloatObject, NameObject, NumberObject, RectangleObject, StreamObject, TextStringObject
+
+
+_pdfium_lock = RLock()
+
+
+def _serialize_pdfium():
+    """PDFium is not thread safe, and a job can overlap with the viewer of another window."""
+    def serialized(function):
+        @wraps(function, assigned=("__name__",), updated=())
+        def call(*args):
+            with _pdfium_lock:
+                return function(*args)
+        return call
+
+    for name, value in list(vars(pdfium.raw).items()):
+        if name.startswith(("FPDF", "FORM_")) and isinstance(value, CFuncPtr):
+            setattr(pdfium.raw, name, serialized(value))
+
+
+_serialize_pdfium()
 
 
 @contextmanager
@@ -34,8 +56,9 @@ def atomic_output(destination):
 
 
 @contextmanager
-def pdfium_reader(path, *, password=None):
-    document = pdfium.PdfDocument(str(path), password=password or None)
+def pdfium_reader(path, *, password=None, in_memory=False):
+    source = Path(path).read_bytes() if in_memory else str(path)
+    document = pdfium.PdfDocument(source, password=password or None)
     try:
         document.init_forms()
         yield document
@@ -148,6 +171,7 @@ def page_text(path, index, *, password=None):
 
 @contextmanager
 def document_text(document, index):
+    release_page(document)
     page = document[index]
     try:
         if pdfium.raw.FPDFPage_Flatten(page.raw, pdfium.raw.FLAT_NORMALDISPLAY) == pdfium.raw.FLATTEN_SUCCESS:
@@ -871,10 +895,12 @@ def change_form(source, destination, values, *, widget_targets=None):
 
 def clear_form(source, destination, *, field_names=(), exclude=False):
     reader = reader_for(source)
+    check_form_type(reader)
+    known = reader.get_fields() or {}
     selected = set(field_names)
     values = {}
     for index in range(len(reader.pages)):
-        for field in form_fields(reader, index):
+        for field in form_fields(reader, index, known=known):
             if field.kind == "/Btn" and field.flags & (1 << 16):
                 continue
             if selected:
@@ -902,6 +928,10 @@ def flatten_form(source, destination):
     form = form.get_object()
     for page in writer.pages:
         remaining = ArrayObject()
+        contents = page.get_contents()
+        if contents is not None and page.get("/Annots"):
+            contents.isolate_graphics_state()
+            page.replace_contents(contents)
         for ref in page.get("/Annots", ()):
             widget = ref.get_object()
             if widget.get("/Subtype") != "/Widget":
@@ -1061,59 +1091,90 @@ def signature_plan(reader, page, box, *, all_pages=False):
     return positions
 
 
-def render_page(document, index, *, width=None, dpi=None, with_coordinates=False):
+def hide_collapsed_objects(container, *, inside_form=False, depth=0):
+    """Acrobat skips content under a zero-area matrix. PDFium draws its glyphs at a minimum size."""
+    raw = pdfium.raw
+    count = raw.FPDFFormObj_CountObjects if inside_form else raw.FPDFPage_CountObjects
+    item_at = raw.FPDFFormObj_GetObject if inside_form else raw.FPDFPage_GetObject
+    targets = raw.FPDF_PAGEOBJ_FORM, raw.FPDF_PAGEOBJ_TEXT
+    # A drawing can hold hundreds of thousands of objects, so take the lock once for the whole scan.
+    item_at, kind_of = item_at.__wrapped__, raw.FPDFPageObj_GetType.__wrapped__
+    with _pdfium_lock:
+        items = [(item, kind) for position in range(count(container))
+                 if (kind := kind_of(item := item_at(container, position))) in targets]
+    for item, kind in items:
+        matrix = raw.FS_MATRIX()
+        if raw.FPDFPageObj_GetMatrix(item, byref(matrix)) and abs(matrix.a * matrix.d - matrix.b * matrix.c) < 1e-12:
+            raw.FPDFPageObj_SetIsActive(item, False)
+        elif kind == raw.FPDF_PAGEOBJ_FORM and depth < 5:
+            hide_collapsed_objects(item, inside_form=True, depth=depth + 1)
+
+
+def release_page(document):
+    cached = document.__dict__.pop("_pdfiu_page", None)
+    if cached is not None:
+        cached[1].close()
+
+
+def loaded_page(document, index):
+    """Keep the last page parsed, so tiles, print bands and zoom steps do not parse it again."""
+    cached = document.__dict__.get("_pdfiu_page")
+    if cached is not None and cached[0] == index:
+        return cached[1]
+    release_page(document)
     page = document[index]
+    hide_collapsed_objects(page.raw)
+    document._pdfiu_page = index, page
+    return page
+
+
+def render_page(document, index, *, width=None, dpi=None, with_coordinates=False):
+    page = loaded_page(document, index)
+    page_width, page_height = page.get_size()
+    scale = width / page_width if width else (dpi or 96) / 72
+    scale = min(scale, 6000 / max(page_width, page_height))
+    bitmap = page.render(scale=scale, draw_annots=True)
     try:
-        page_width, page_height = page.get_size()
-        scale = width / page_width if width else (dpi or 96) / 72
-        scale = min(scale, 6000 / max(page_width, page_height))
-        bitmap = page.render(scale=scale, draw_annots=True)
-        try:
-            image = bitmap.to_pil()
-            if image.mode != "RGB":
-                image = image.convert("RGB")
-            if not with_coordinates:
-                return image
+        image = bitmap.to_pil()
+        if image.mode != "RGB":
+            image = image.convert("RGB")
+        if not with_coordinates:
+            return image
 
-            def map_point(x, y):
-                px, py = c_double(), c_double()
-                ok = pdfium.raw.FPDF_DeviceToPage(page.raw, 0, 0, bitmap.width, bitmap.height, 0, x, y, byref(px), byref(py))
-                if not ok:
-                    raise ValueError(tr("No se pudo localizar el recuadro en la página."))
-                return px.value, py.value
+        def map_point(x, y):
+            px, py = c_double(), c_double()
+            ok = pdfium.raw.FPDF_DeviceToPage(page.raw, 0, 0, bitmap.width, bitmap.height, 0, x, y, byref(px), byref(py))
+            if not ok:
+                raise ValueError(tr("No se pudo localizar el recuadro en la página."))
+            return px.value, py.value
 
-            origin = map_point(0, 0)
-            right = map_point(bitmap.width, 0)
-            down = map_point(0, bitmap.height)
-            coordinates = Coordinates(
-                origin,
-                tuple((value - offset) / bitmap.width for value, offset in zip(right, origin)),
-                tuple((value - offset) / bitmap.height for value, offset in zip(down, origin)),
-            )
-            return image, coordinates
-        finally:
-            bitmap.close()
+        origin = map_point(0, 0)
+        right = map_point(bitmap.width, 0)
+        down = map_point(0, bitmap.height)
+        coordinates = Coordinates(
+            origin,
+            tuple((value - offset) / bitmap.width for value, offset in zip(right, origin)),
+            tuple((value - offset) / bitmap.height for value, offset in zip(down, origin)),
+        )
+        return image, coordinates
     finally:
-        page.close()
+        bitmap.close()
 
 
 def render_page_tile(document, index, scale, bounds, *, annotations=True):
     """Render a bounded crop at the screen's pixel density."""
     left, top, right, bottom = bounds
-    page = document[index]
+    page = loaded_page(document, index)
+    full_width = ceil(page.get_width() * scale)
+    full_height = ceil(page.get_height() * scale)
+    trims = (left, full_height - bottom, full_width - right, top)
+    crop = tuple(max(0, pixels - .25) / scale for pixels in trims)
+    bitmap = page.render(scale=scale, crop=crop, draw_annots=annotations, may_draw_forms=annotations)
     try:
-        full_width = ceil(page.get_width() * scale)
-        full_height = ceil(page.get_height() * scale)
-        trims = (left, full_height - bottom, full_width - right, top)
-        crop = tuple(max(0, pixels - .25) / scale for pixels in trims)
-        bitmap = page.render(scale=scale, crop=crop, draw_annots=annotations, may_draw_forms=annotations)
-        try:
-            image = bitmap.to_pil()
-            return image if image.mode == "RGB" else image.convert("RGB")
-        finally:
-            bitmap.close()
+        image = bitmap.to_pil()
+        return image if image.mode == "RGB" else image.convert("RGB")
     finally:
-        page.close()
+        bitmap.close()
 
 
 def save_writer(writer, destination):
@@ -1152,7 +1213,7 @@ def images_to_pdf(sources, destination, progress):
             progress(index + 1, len(sources))
             with Image.open(path) as original:
                 frames = (
-                    list(ImageSequence.Iterator(original))
+                    ImageSequence.Iterator(original)
                     if getattr(original, "n_frames", 1) > 1 and (original.format or "").upper() == "TIFF"
                     else [original]
                 )
@@ -1190,11 +1251,22 @@ def reader_for_merge(path, remove_signatures):
     return reader
 
 
+def separate_form_names(writer, source):
+    """Fields that share a name are one field in a PDF, so an added form needs its own prefix."""
+    existing = writer.get_fields() or {}
+    if existing.keys() & (source.get_fields() or {}).keys():
+        counter = 1
+        while any(name == f"Insertado_{counter}" or name.startswith(f"Insertado_{counter}.") for name in existing):
+            counter += 1
+        source.add_form_topname(f"Insertado_{counter}")
+
+
 def merge(paths, destination, *, with_index=False, names=None, remove_signatures=False):
     writer = PdfWriter()
     for path in paths:
         reader = reader_for_merge(path, remove_signatures)
         label = Path((names or {}).get(str(path), path)).stem
+        separate_form_names(writer, reader)
         writer.append(reader, outline_item=label if with_index else None, import_outline=True)
     save_writer(writer, destination)
 
@@ -1203,8 +1275,18 @@ def edit_pages(source, destination, order, rotate_index=None, *, rotations=None,
     reader = reader_for(source, allow_empty_password=allow_signed, password=password)
     if not allow_signed:
         check_editable(reader)
+    elif pdf_has_signatures(reader):
+        clear_signature_fields(reader)
     writer = PdfWriter()
     writer.append(reader, pages=order, import_outline=True)
+    root = reader.root_object
+    if "/OCProperties" in root:
+        writer.root_object[NameObject("/OCProperties")] = root.raw_get("/OCProperties").clone(writer)
+    embedded = (root.get("/Names") or DictionaryObject()).get_object().get("/EmbeddedFiles")
+    # An extracted copy may be sent to someone else, so it leaves the attachments behind.
+    if embedded is not None and not allow_signed:
+        names = writer.root_object.setdefault(NameObject("/Names"), DictionaryObject()).get_object()
+        names[NameObject("/EmbeddedFiles")] = embedded.get_object().clone(writer)
     if rotate_index is not None:
         writer.pages[rotate_index].rotate(90)
     if rotations:
@@ -1220,6 +1302,8 @@ def split_pdf(source, destination_dir, *, every=1, stem=None, password=None, pro
     if every < 1:
         raise ValueError(tr("Indica al menos 1 página por archivo."))
     reader = reader_for(source, password=password)
+    if pdf_has_signatures(reader):
+        clear_signature_fields(reader)
     total = len(reader.pages)
     if total == 0:
         raise ValueError(tr("El documento no tiene páginas."))
@@ -1296,13 +1380,7 @@ def insert_pages(target, destination, position, sources, *, remove_signatures=Fa
             pages = list(range(len(source.pages))) if selection is None else list(selection)
             if not pages or len(set(pages)) != len(pages) or any(not 0 <= page < len(source.pages) for page in pages):
                 raise ValueError(tr("La selección de páginas ha cambiado."))
-            existing = writer.get_fields() or {}
-            incoming = source.get_fields() or {}
-            if existing.keys() & incoming.keys():
-                counter = 1
-                while any(name == f"Insertado_{counter}" or name.startswith(f"Insertado_{counter}.") for name in existing):
-                    counter += 1
-                source.add_form_topname(f"Insertado_{counter}")
+            separate_form_names(writer, source)
             writer.merge(position + inserted, source, pages=pages, import_outline=True)
             inserted += len(pages)
         except Exception as error:
@@ -1395,16 +1473,14 @@ def pdf_image_usage(writer, *, on_image=None, page_indices=None, skip_pages=None
                     sub_resources = obj["/Resources"] if "/Resources" in obj else resources
                     sub_matrix = image_matrix(matrix, obj.get("/Matrix", (1, 0, 0, 1, 0, 0)))
                     if len(getattr(obj, "_data", b"")) > 2_000_000:
-                        scan_xobjects_fallback(sub_resources, (hypot(sub_matrix[0], sub_matrix[1]) * unit / 72 or 12.0,
-                                                               hypot(sub_matrix[2], sub_matrix[3]) * unit / 72 or 12.0),
-                                               page_index, set())
+                        # The printed size is unknown without reading the form, so its images keep their pixels.
+                        scan_xobjects_fallback(sub_resources, (1.0, 1.0), -1, set())
                         continue
                     try:
                         visit(ContentStream(obj, writer), sub_resources, sub_matrix, unit, ancestors | {id(obj)}, page_index)
                     except (LimitReachedError, PdfReadError, ValueError, TypeError, KeyError, MemoryError):
-                        scan_xobjects_fallback(sub_resources, (hypot(sub_matrix[0], sub_matrix[1]) * unit / 72 or 12.0,
-                                                               hypot(sub_matrix[2], sub_matrix[3]) * unit / 72 or 12.0),
-                                               page_index, set())
+                        # The printed size is unknown without reading the form, so its images keep their pixels.
+                        scan_xobjects_fallback(sub_resources, (1.0, 1.0), -1, set())
 
     def scan_xobjects_fallback(resources, fallback_dims, page_index, seen):
         if resources is None:
@@ -1607,7 +1683,7 @@ def png_predictor_encoding(image):
 
 
 def recompress_jpeg(stream, sizes, quality, dpi, compact, *, fast=False, grayscale=False):
-    from PIL import Image
+    from PIL import Image, ImageChops
 
     try:
         original_bytes = stream.get_data()
@@ -1621,7 +1697,8 @@ def recompress_jpeg(stream, sizes, quality, dpi, compact, *, fast=False, graysca
                 return None
             if original.info.get("icc_profile") and not (compact or grayscale):
                 return None
-            picture = original
+            # Pillow always inverts a CMYK JPEG. A PDF only does it with an explicit /Decode.
+            picture = ImageChops.invert(original) if original.mode == "CMYK" and original.format == "JPEG" else original
             converted = False
             target_mode = "L" if grayscale else ("RGB" if original.mode == "CMYK" else original.mode)
             planned = scaled_image_size(width, height, sizes, dpi)
@@ -1629,7 +1706,7 @@ def recompress_jpeg(stream, sizes, quality, dpi, compact, *, fast=False, graysca
             if resized:
                 if fast and original.mode != "CMYK":
                     original.draft(original.mode, planned)
-                picture = original.resize(planned, Image.Resampling.LANCZOS, reducing_gap=3.0 if fast else None)
+                picture = picture.resize(planned, Image.Resampling.LANCZOS, reducing_gap=3.0 if fast else None)
             if picture.mode != target_mode:
                 converted_pic = picture.convert(target_mode)
                 if picture is not original:
@@ -2019,15 +2096,11 @@ def _rasterize_page_into_writer(writer, pdfium_doc, page_index, *, dpi, quality,
     if max(est_w, est_h) > MAX_RASTER_PAGE_SIDE:
         scale *= MAX_RASTER_PAGE_SIDE / max(est_w, est_h)
 
-    pdf_page = pdfium_doc[page_index]
+    bitmap = loaded_page(pdfium_doc, page_index).render(scale=scale)
     try:
-        bitmap = pdf_page.render(scale=scale)
-        try:
-            image = bitmap.to_pil()
-        finally:
-            bitmap.close()
+        image = bitmap.to_pil()
     finally:
-        pdf_page.close()
+        bitmap.close()
 
     if grayscale:
         if image.mode in ("RGBA", "LA"):
@@ -2093,6 +2166,8 @@ def compression_reader(source, *, allow_empty_password=False, password=None, rea
                     raise ProtectedPdf(tr("Este PDF está protegido. Usa Proteger → Desbloquear PDF para crear una copia editable."))
             if not read_only:
                 check_editable(reader)
+            elif pdf_has_signatures(reader):
+                clear_signature_fields(reader)
             if not reader.pages:
                 raise ValueError(tr("El documento no contiene páginas."))
             yield reader, size
@@ -2257,6 +2332,8 @@ def protect_copy(source, destination, password, *, source_password=None, allow_s
     reader = reader_for(source, allow_empty_password=allow_signed, password=source_password)
     if not allow_signed:
         check_editable(reader)
+    elif pdf_has_signatures(reader):
+        clear_signature_fields(reader)
     writer = PdfWriter(clone_from=reader)
     writer.encrypt(password, algorithm="AES-256")
     with atomic_output(destination) as temporary:
@@ -2267,7 +2344,7 @@ def protect_copy(source, destination, password, *, source_password=None, allow_s
 
 
 def load_stamp_image(stamp_path, *, remove_white=True):
-    from PIL import Image
+    from PIL import Image, ImageChops
 
     stamp_path = Path(stamp_path)
     if not stamp_path.is_file():
@@ -2282,20 +2359,8 @@ def load_stamp_image(stamp_path, *, remove_white=True):
         with Image.open(stamp_path) as opened:
             image = opened.convert("RGBA")
     if remove_white:
-        cleaned = []
-        pixels = image.get_flattened_data() if hasattr(image, "get_flattened_data") else image.getdata()
-        for r, g, b, a in pixels:
-            if a == 0:
-                cleaned.append((r, g, b, 0))
-                continue
-            lum = (r * 299 + g * 587 + b * 114) // 1000
-            if lum >= 242:
-                cleaned.append((r, g, b, 0))
-            elif lum >= 215:
-                cleaned.append((r, g, b, int(a * (242 - lum) / 27)))
-            else:
-                cleaned.append((r, g, b, a))
-        image.putdata(cleaned)
+        opacity = [255 if lum < 215 else 0 if lum >= 242 else round(255 * (242 - lum) / 27) for lum in range(256)]
+        image.putalpha(ImageChops.multiply(image.getchannel("A"), image.convert("RGB").convert("L").point(opacity)))
     bbox = image.getbbox()
     if bbox:
         image = image.crop(bbox)
@@ -2306,7 +2371,6 @@ def load_stamp_image(stamp_path, *, remove_white=True):
 
 def add_signature_stamp(source, destination, page_index, box, stamp_path, *, remove_white=True):
     from reportlab.lib.utils import ImageReader
-    from reportlab.pdfgen.canvas import Canvas
 
     reader = reader_for(source)
     check_editable(reader)
@@ -2314,22 +2378,64 @@ def add_signature_stamp(source, destination, page_index, box, stamp_path, *, rem
     page = writer.pages[page_index]
     left, bottom, right, top = box
     box_w, box_h = max(1.0, right - left), max(1.0, top - bottom)
-    image = load_stamp_image(stamp_path, remove_white=remove_white)
+    image = load_stamp_image(stamp_path, remove_white=remove_white).rotate(page.rotation, expand=True)
     scale = min(box_w / image.width, box_h / image.height)
     draw_w, draw_h = image.width * scale, image.height * scale
     draw_x = left + (box_w - draw_w) / 2
     draw_y = bottom + (box_h - draw_h) / 2
 
-    page_w = float(page.mediabox.width)
-    page_h = float(page.mediabox.height)
-    overlay = BytesIO()
-    canvas = Canvas(overlay, pagesize=(page_w, page_h), pageCompression=1)
-    canvas.drawImage(ImageReader(image), draw_x, draw_y, width=draw_w, height=draw_h, mask="auto")
-    canvas.save()
-    overlay.seek(0)
-    stamp_page = PdfReader(overlay).pages[0]
-    page.merge_page(stamp_page)
+    annotation_overlay(page, lambda canvas: canvas.drawImage(
+        ImageReader(image), draw_x, draw_y, width=draw_w, height=draw_h, mask="auto"))
     save_writer(writer, destination)
+
+
+def _resource_ids(resources, seen=None):
+    seen = set() if seen is None else seen
+    for kind in ("/XObject", "/Pattern"):
+        entries = (resources.get_object().get(kind) or DictionaryObject()).get_object()
+        for name in entries:
+            key = getattr(entries.raw_get(name), "idnum", None)
+            if key is None or key not in seen:
+                if key is not None:
+                    seen.add(key)
+                item = entries[name].get_object()
+                if "/Resources" in item:
+                    _resource_ids(item["/Resources"], seen)
+    return seen
+
+
+def drop_unused_resources(holder, content, hidden, done=None):
+    """Remove images and forms this content never draws but that a redacted page used."""
+    done = set() if done is None else done
+    if "/Resources" not in holder or id(holder) in done:
+        return
+    done.add(id(holder))
+    resources = holder["/Resources"].get_object()
+    if not _resource_ids(resources) & hidden:
+        return
+    groups = {kind: resources[kind].get_object() for kind in ("/XObject", "/Pattern") if kind in resources}
+    used, pending, scanned = set(), [content], set()
+    while pending:
+        stream = pending.pop()
+        if stream is None:
+            continue
+        names = {operand for operands, _ in stream.operations for operand in operands if isinstance(operand, NameObject)}
+        used |= names
+        for name in names - scanned:
+            scanned.add(name)
+            for entries in groups.values():
+                item = entries[name].get_object() if name in entries else None
+                # A form without its own resources draws with the ones of its parent.
+                if isinstance(item, StreamObject) and item.get("/Subtype") != "/Image" and "/Resources" not in item:
+                    pending.append(ContentStream(item, None))
+    trimmed = DictionaryObject(resources)
+    for kind, entries in groups.items():
+        trimmed[NameObject(kind)] = DictionaryObject({name: entries.raw_get(name) for name in entries if name in used})
+        for name in trimmed[kind]:
+            item = entries[name].get_object()
+            if isinstance(item, StreamObject) and "/Resources" in item:
+                drop_unused_resources(item, ContentStream(item, None), hidden, done)
+    holder[NameObject("/Resources")] = trimmed
 
 
 def redact_copy(source, destination, page_boxes, progress):
@@ -2344,11 +2450,17 @@ def redact_copy(source, destination, page_boxes, progress):
     writer = PdfWriter()
     # Rebuild the page tree without document attachments, forms, or links to replaced pages.
     excluded = ("/Annots", "/AA", "/B", "/Metadata", "/PieceInfo", "/StructParents", "/AF", "/Thumb")
+    hidden = set()
+    for index, boxes in page_boxes.items():
+        if boxes and "/Resources" in reader.pages[index]:
+            _resource_ids(reader.pages[index]["/Resources"], hidden)
     with pdfium_reader(source) as document:
         for index, page in enumerate(reader.pages):
             progress(index + 1, len(reader.pages))
             boxes = page_boxes.get(index)
             if not boxes:
+                if hidden:
+                    drop_unused_resources(page, page.get_contents(), hidden)
                 writer.add_page(page, excluded_keys=excluded)
                 continue
             image, coords = render_page(document, index, dpi=200, with_coordinates=True)

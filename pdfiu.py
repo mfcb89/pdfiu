@@ -33,6 +33,7 @@ from PySide6.QtWidgets import (
     QSplitter, QStackedWidget, QStyle, QStyledItemDelegate, QStyleOptionViewItem, QTabBar, QTabWidget, QTextBrowser, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
+from default_reader import default_apps_url, is_default_pdf_reader
 from pdf_ops import (
     Coordinates, OperationCancelled, ProtectedPdf, add_batch_note, add_header_footer, add_review_annotation, add_shape, add_signature_stamp, add_surface_annotation, add_text, atomic_output, blank_pdf,
     change_annotation_box, clear_form, compress_copy, convert_hybrid_form, document_text, edit_pages, estimate_compression, fill_form, flatten_form, form_fields,
@@ -124,6 +125,7 @@ class PDFiu(QMainWindow):
         self.pending_measure = None
         self.calibrations = {}
         self.annotation_edit = None
+        self._form_cache = self._link_cache = None
         self.undo_versions = {}
         self.redo_versions = {}
         saved_favorites = self.preferences.value("herramientas/favoritas", [])
@@ -511,6 +513,7 @@ class PDFiu(QMainWindow):
         self.doc_tabs.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.doc_tabs.currentChanged.connect(self.activate_doc_tab)
         self.doc_tabs.tab_detached.connect(self.detach_doc_tab)
+        self.doc_tabs.tabMoved.connect(self.move_work_item)
         self.doc_tabs.customContextMenuRequested.connect(self.doc_tab_context)
         tab_strip_layout.addWidget(self.doc_tabs, 1)
         tab_strip_layout.addWidget(icon_button(tr("Abrir PDF"), "plus", self.open_dialog, size=26, glyph_size=16))
@@ -544,6 +547,7 @@ class PDFiu(QMainWindow):
         self.find_bar.hide()
         viewer_layout.addWidget(self.find_bar)
         viewer_layout.addWidget(self.build_update_strip())
+        viewer_layout.addWidget(self.build_reader_strip())
 
         viewer_layout.addWidget(self.build_tour_strip())
         self.signature_strip = QFrame(objectName="signatureStrip")
@@ -1415,6 +1419,11 @@ class PDFiu(QMainWindow):
             auto_updates = QCheckBox(tr("Comprobar actualizaciones al iniciar, como máximo una vez por semana"))
             auto_updates.setChecked(self.preferences.value("actualizaciones/comprobar_al_iniciar", True, type=bool))
             layout.addRow(tr("Actualizaciones"), auto_updates)
+        reader_prompt = None
+        if WINDOWS_BUNDLE:
+            reader_prompt = QCheckBox(tr("Avisar una vez por semana si PDFiu no es el lector de PDF predeterminado"))
+            reader_prompt.setChecked(self.preferences.value("lector/avisar", True, type=bool))
+            layout.addRow(tr("Lector predeterminado"), reader_prompt)
         theme = QComboBox()
         for text, code in ((tr("Tema del sistema"), "system"), (tr("Claro"), "light"), (tr("Oscuro"), "dark")):
             theme.addItem(text, code)
@@ -1443,6 +1452,8 @@ class PDFiu(QMainWindow):
             self.preferences.setValue("archivos/recordar_carpeta", remember.isChecked())
             if auto_updates is not None:
                 self.preferences.setValue("actualizaciones/comprobar_al_iniciar", auto_updates.isChecked())
+            if reader_prompt is not None:
+                self.preferences.setValue("lector/avisar", reader_prompt.isChecked())
             self.preferences.setValue("apariencia/tema", theme.currentData())
             self.preferences.setValue("idioma/interfaz", language.currentData())
             if QApplication.instance() is not None:
@@ -1614,6 +1625,45 @@ class PDFiu(QMainWindow):
         strip.hide()
         return strip
 
+    def build_reader_strip(self):
+        self.reader_strip = strip = QFrame(objectName="updateStrip")
+        row = QHBoxLayout(strip)
+        row.setContentsMargins(12, 6, 12, 6)
+        row.setSpacing(8)
+        label = QLabel(tr("PDFiu no es tu lector de PDF predeterminado."))
+        label.setWordWrap(True)
+        row.addWidget(label, 1)
+        row.addWidget(button("Usar PDFiu para abrir PDF", self.accept_default_reader, primary=True))
+        row.addWidget(button("No volver a preguntar", self.silence_default_reader))
+        row.addWidget(button("Ahora no", strip.hide))
+        strip.hide()
+        return strip
+
+    def accept_default_reader(self):
+        self.reader_strip.hide()
+        self.open_default_apps()
+
+    def silence_default_reader(self):
+        self.reader_strip.hide()
+        self.preferences.setValue("lector/avisar", False)
+        self.preferences.sync()
+
+    def schedule_default_reader_prompt(self):
+        # Windows can only choose an installed PDFiu, so running from source never asks.
+        if not WINDOWS_BUNDLE or not self.preferences.value("lector/avisar", True, type=bool):
+            return
+        if not self.weekly_check_due("lector/ultimo_aviso") or is_default_pdf_reader():
+            return
+        self.preferences.setValue("lector/ultimo_aviso", int(time.time()))
+        self.preferences.sync()
+        self.reader_strip.show()
+
+    def weekly_check_due(self, key):
+        try:
+            return update_check_due(int(self.preferences.value(key, 0)))
+        except (TypeError, ValueError):
+            return True
+
     def show_update_strip(self, release):
         self._pending_update_release = release
         self.update_strip_label.setText(
@@ -1659,12 +1709,7 @@ class PDFiu(QMainWindow):
             return
         if self._update_check_active or self.job is not None:
             return
-        last_checked = self.preferences.value("actualizaciones/ultima_comprobacion", 0)
-        try:
-            last_checked = int(last_checked)
-        except (TypeError, ValueError):
-            last_checked = 0
-        if not update_check_due(last_checked):
+        if not self.weekly_check_due("actualizaciones/ultima_comprobacion"):
             return
         self.check_updates(silent=True)
 
@@ -2343,6 +2388,7 @@ class PDFiu(QMainWindow):
             self.set_navigation(True, animate=True)
             return
         self.set_navigation(self.navigation_column.isHidden(), animate=True)
+        self.refresh_navigation_panel()
 
     def set_navigation(self, visible, *, animate=False):
         self.navigation_requested = visible
@@ -2940,6 +2986,8 @@ class PDFiu(QMainWindow):
         if layer_preview_path:
             layer_preview_path.unlink(missing_ok=True)
         self.review_list.clear()
+        self.comment_records = []
+        self.bookmark_tree.clear()
         self.search_result_key = None
         self.search_hits = []
         self.search_cursor = -1
@@ -3124,22 +3172,23 @@ class PDFiu(QMainWindow):
         if reader is None or dest is None:
             return None
         try:
+            if self._link_cache is None or self._link_cache[0] is not reader:
+                pages = {page.indirect_reference.idnum: index for index, page in enumerate(reader.pages)}
+                self._link_cache = reader, reader.named_destinations, pages
+            _, named_destinations, page_numbers = self._link_cache
             if hasattr(dest, "get_object"):
                 dest = dest.get_object()
             if isinstance(dest, str):
-                named = reader.named_destinations.get(dest)
+                named = named_destinations.get(dest)
                 if named is not None:
                     return reader.get_destination_page_number(named)
                 return None
             if isinstance(dest, (list, tuple)) and dest:
                 target_page = dest[0]
-                if hasattr(target_page, "get_object"):
-                    target_page = target_page.get_object()
                 if isinstance(target_page, int):
                     return target_page if 0 <= target_page < len(reader.pages) else None
-                for idx, candidate in enumerate(reader.pages):
-                    if candidate is target_page or getattr(candidate, "indirect_reference", None) == getattr(dest[0], "indirect_reference", dest[0]):
-                        return idx
+                reference = getattr(target_page, "indirect_reference", None) or target_page
+                return page_numbers.get(getattr(reference, "idnum", None))
         except Exception:
             return None
         return None
@@ -3479,11 +3528,13 @@ class PDFiu(QMainWindow):
 
     def delete_surface(self):
         item = self.surface_list.currentItem()
-        if item is None or not self.editable():
+        if item is None:
+            return
+        page, position = item.data(Qt.ItemDataRole.UserRole)
+        if not self.editable():
             return
         if QMessageBox.question(self, tr("Quitar superficie"), tr("¿Quitar la superficie seleccionada del PDF?")) != QMessageBox.StandardButton.Yes:
             return
-        page, position = item.data(Qt.ItemDataRole.UserRole)
         try:
             destination = self.scratch_path()
             remove_review_annotation(self.path, destination, page, position)
@@ -3538,7 +3589,9 @@ class PDFiu(QMainWindow):
         if not dialog.exec():
             return
         try:
-            RevisionComparison(self, [field.currentData() for field in fields]).exec()
+            comparison = RevisionComparison(self, [field.currentData() for field in fields])
+            comparison.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+            comparison.exec()
         except Exception as error:
             self.error(error)
 
@@ -3663,12 +3716,14 @@ class PDFiu(QMainWindow):
         label = ""
         try:
             if "/AcroForm" in reader.root_object:
-                fields = reader.get_fields() or {}
+                if self._form_cache is None or self._form_cache[0] is not reader:
+                    self._form_cache = reader, reader.get_fields() or {}, has_xfa(reader)
+                _, fields, xfa = self._form_cache
                 has_fields = any(field.get("/FT") in ("/Tx", "/Btn", "/Ch") for field in fields.values())
-                if has_fields or has_xfa(reader):
+                if has_fields or xfa:
                     self.form_kind = "acro"
                     self.current_fields = form_fields(reader, self.current, known=fields, visible_only=True)
-                    if has_xfa(reader):
+                    if xfa:
                         self.form_kind = "hybrid" if has_fields or self.current_fields else "xfa"
                         label = (tr("Formulario XFA híbrido · Haz clic en un campo para preparar una copia editable.")
                                  if self.form_kind == "hybrid" else
@@ -3857,6 +3912,7 @@ class PDFiu(QMainWindow):
         item = self.register_work_document(self.document_snapshot())
         self.work_key = item.data(Qt.ItemDataRole.UserRole)
         self.work_list.setCurrentItem(item, QItemSelectionModel.SelectionFlag.ClearAndSelect)
+        self.sync_doc_tabs()
         self.enable_controls()
 
     def register_work_document(self, state):
@@ -3970,6 +4026,7 @@ class PDFiu(QMainWindow):
             self.saved_path, self.protected_source = state.saved_path, state.protected_source
             self.redaction_boxes = {index: list(boxes) for index, boxes in state.redactions.items()}
             self.work_key = key
+            self.sync_doc_tabs()
             self.update_redaction_strip()
             self.update_measure_scale()
             self.enable_controls()
@@ -4021,23 +4078,38 @@ class PDFiu(QMainWindow):
         window.raise_()
         window.activateWindow()
 
+    def move_work_item(self, start, end):
+        with QSignalBlocker(self.work_list):
+            item = self.work_list.takeItem(start)
+            self.work_list.insertItem(end, item)
+            if item.data(Qt.ItemDataRole.UserRole) == self.work_key:
+                self.work_list.setCurrentItem(item)
+
     def sync_doc_tabs(self):
+        tabs = []
+        for row in range(self.work_list.count()):
+            key = self.work_list.item(row).data(Qt.ItemDataRole.UserRole)
+            state = self.work_docs.get(key)
+            if state is not None:
+                dirty = self.dirty if key == self.work_key else state.dirty
+                tabs.append((key, f"• {state.name}" if dirty else state.name, str(state.saved_path or state.path)))
+        current = [(self.doc_tabs.tabData(index), self.doc_tabs.tabText(index), self.doc_tabs.tabToolTip(index))
+                   for index in range(self.doc_tabs.count())]
+        # This runs on every page change, so leave unchanged tabs alone.
+        if tabs and tabs == current:
+            active = next((index for index, tab in enumerate(tabs) if tab[0] == self.work_key), -1)
+            if active >= 0:
+                with QSignalBlocker(self.doc_tabs):
+                    self.doc_tabs.setCurrentIndex(active)
+            return
         with QSignalBlocker(self.doc_tabs):
             while self.doc_tabs.count():
                 self.doc_tabs.removeTab(0)
             active_index = -1
-            for row in range(self.work_list.count()):
-                item = self.work_list.item(row)
-                key = item.data(Qt.ItemDataRole.UserRole)
-                state = self.work_docs.get(key)
-                if state is None:
-                    continue
-                is_current = key == self.work_key
-                dirty = self.dirty if is_current else state.dirty
-                label = f"• {state.name}" if dirty else state.name
+            for key, label, tooltip in tabs:
                 idx = self.doc_tabs.addTab(label)
                 self.doc_tabs.setTabData(idx, key)
-                self.doc_tabs.setTabToolTip(idx, str(state.saved_path or state.path))
+                self.doc_tabs.setTabToolTip(idx, tooltip)
                 close_btn = QPushButton(objectName="tabClose")
                 close_btn.setFixedSize(18, 18)
                 close_btn.setProperty("iconGlyph", ("close", 11, False, False))
@@ -4047,7 +4119,7 @@ class PDFiu(QMainWindow):
                 close_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
                 close_btn.clicked.connect(lambda _=False, k=key: self.close_doc_tab_by_key(k))
                 self.doc_tabs.setTabButton(idx, QTabBar.ButtonPosition.RightSide, close_btn)
-                if is_current:
+                if key == self.work_key:
                     active_index = idx
             if active_index >= 0:
                 self.doc_tabs.setCurrentIndex(active_index)
@@ -4177,6 +4249,7 @@ class PDFiu(QMainWindow):
 
     def close_secondary_views(self, key):
         for window in list(self.document_views.pop(key, {})):
+            window.centralWidget().close_pdfium_document()
             window.close()
 
     def move_to_new_window(self, item=None, *, position=None):
@@ -4866,7 +4939,9 @@ class PDFiu(QMainWindow):
             )
 
     def open_default_apps(self):
-        if not QDesktopServices.openUrl(QUrl("ms-settings:defaultapps")):
+        if QDesktopServices.openUrl(QUrl(default_apps_url())):
+            self.note(tr("En la ventana de Windows, elige PDFiu para .pdf."))
+        else:
             self.note(tr("Abre Configuración de Windows → Aplicaciones → Aplicaciones predeterminadas y busca .pdf."))
 
     def start_recipe(self):
@@ -5078,6 +5153,7 @@ class PDFiu(QMainWindow):
         if not dialog.exec():
             return
         order, rotations = dialog.result_plan()
+        dialog.deleteLater()
         if order == list(range(self.count)) and not rotations:
             return
         source, destination, name = self.path, self.scratch_path(), self.name
@@ -5097,6 +5173,8 @@ class PDFiu(QMainWindow):
         if self.path is None or self.job is not None:
             return
         folder = self.saved_path.parent if self.saved_path else Path(self.preferences.value("archivos/ultima_carpeta", str(Path.home())))
+        if pdf_has_signatures(self.document_reader) and not self.confirm_unsigned_copy():
+            return
         dialog = SplitDialog(self.count, Path(self.name).stem, folder, self)
         if not dialog.exec():
             return
@@ -5843,11 +5921,13 @@ class PDFiu(QMainWindow):
 
     def delete_comment(self):
         item = self.review_list.currentItem()
-        if not item or not self.editable():
+        if not item:
+            return
+        page, position = item.data(Qt.ItemDataRole.UserRole)
+        if not self.editable():
             return
         if QMessageBox.question(self, tr("Eliminar anotación"), tr("¿Eliminar la anotación seleccionada?")) != QMessageBox.StandardButton.Yes:
             return
-        page, position = item.data(Qt.ItemDataRole.UserRole)
         try:
             destination = self.scratch_path()
             remove_review_annotation(self.path, destination, page, position)
@@ -5858,9 +5938,11 @@ class PDFiu(QMainWindow):
 
     def start_annotation_edit(self, resize):
         item = self.review_list.currentItem()
-        if self.review_mode != "comments" or item is None or not self.editable():
+        if self.review_mode != "comments" or item is None:
             return
         page, position = item.data(Qt.ItemDataRole.UserRole)
+        if not self.editable():
+            return
         try:
             mark = reader_for(self.path).pages[page]["/Annots"][position].get_object()
             shape = mark.get("/Subtype")
@@ -6928,6 +7010,8 @@ class PDFiu(QMainWindow):
             self._set_update_check_active(False)
             for key in list(self.document_views):
                 self.close_secondary_views(key)
+            # Timers still queued must not read files that are about to disappear.
+            self.path = None
             self.temp.cleanup()
             event.accept()
         else:
@@ -6960,6 +7044,7 @@ def main(bootstrapped=None):
     application.attach_window(window)
     QTimer.singleShot(0, window, window.recover_interrupted_work)
     QTimer.singleShot(3000, window, window.schedule_update_check)
+    QTimer.singleShot(1500, window, window.schedule_default_reader_prompt)
     if len(sys.argv) == 3 and sys.argv[1] == "--combine-selection" and sys.platform == "win32":
         def combine_selection():
             try:

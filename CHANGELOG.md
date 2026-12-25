@@ -3,7 +3,69 @@
 Todos los cambios relevantes de PDFiu se documentan en este archivo.
 El formato se basa en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y el proyecto usa versionado semántico (`MAJOR.MINOR.PATCH`).
 
-## [Sin publicar] / [Unreleased]
+## [1.0.5] - 2026-12-25
+
+### Añadido / Added
+- Aviso al iniciar, como máximo una vez por semana, si PDFiu no es el lector de PDF predeterminado de Windows. Abre la página de Configuración de PDFiu y se puede desactivar en Preferencias.
+
+### Corregido / Fixed
+- **Seguridad:** la copia censurada podía conservar dentro del archivo imágenes de la página censurada cuando varias páginas compartían recursos. Conviene repetir las censuras hechas con versiones anteriores sobre PDF con imágenes.
+- Manchas de letras en el margen izquierdo en PDF que esconden una copia del texto con anchura cero (por ejemplo, burofaxes de Correos).
+- Cierres inesperados al usar otra ventana durante OCR, búsqueda o compresión.
+- Doble página: ya se puede avanzar más allá de la primera pareja de páginas, y con varias páginas en pantalla «siguiente» ya no salta ninguna.
+- La pestaña de un PDF recién abierto aparece y se marca al momento.
+- Un TIFF de varias páginas se convertía repitiendo la última.
+- Un PDF abierto en PDFiu (hasta 64 MB) ya no impide que otro programa lo sobrescriba.
+- Eliminar anotaciones o superficies en PDF firmados o protegidos, cerrar un PDF con una segunda vista abierta y mantener el orden de las pestañas.
+- Extraer, dividir, proteger o comprimir un PDF firmado ya no copia firmas rotas.
+- Reordenar, girar o borrar páginas conserva capas y adjuntos.
+- Firma visual derecha en páginas giradas, unión de formularios con campos iguales, respuestas fijadas en su sitio y colores CMYK al comprimir.
+- Las copias de recuperación ya recuperadas se borran del disco.
+
+### Rendimiento / Performance
+- El zoom con la rueda dibuja una sola vez al terminar, y los planos grandes no se vuelven a leer en cada tesela ni en cada banda de impresión.
+- Cambiar de página ya no relee el formulario, los enlaces ni reconstruye las pestañas.
+
+## [1.0.4] - 2026-12-15
+
+### Corregido / Fixed
+- Soporte para firmar PDFs con secciones de referencias cruzadas híbridas (`/XRefStm`) y tablas `xref` no estrictas (como generaciones huérfanas o entradas libres con generación `0`), tanto en 1 página como en múltiples páginas y lotes: los PDFs sin firmar se normalizan automáticamente para validación PAdES estricta y los PDFs híbridos ya firmados se contrafirman sin invalidar las firmas previas.
+
+## [1.0.3] - 2026-12-12
+
+### Añadido / Added
+- Comprobación semanal de actualizaciones en segundo plano (`updates.json`) con barra superior no bloqueante, aislamiento completo del paquete de Microsoft Store y pruebas automatizadas (`test_release_info.py`, `test_startup.py`, `test_updates.py`).
+
+### Cambiado / Changed
+- Arranque más rápido mediante `pdfiu_bootstrap.py`, pantalla inicial temprana, tema aplicado antes de construir widgets, iconos SVG según el escalado real de pantalla e importaciones diferidas.
+- Soporte SSL con `certifi` y mejoras de compatibilidad en macOS.
+
+## [1.0.2] - 2026-12-12
+
+### Corregido / Fixed
+- Corrección integral del copiado de texto con `Ctrl+C` (limpieza de caracteres invisibles, marcadores `U+FFFE` en palabras partidas por guion, saltos de línea sueltos, viñetas PUA, ligaduras y normalización NFC), selección por arrastre/doble y triple clic/páginas rotadas, aislamiento del foco en campos de texto y escritura fiable en el portapapeles de Windows.
+
+## [1.0.1] - 2026-12-11
+
+### Añadido / Added
+- Conversión directa de imágenes a PDF mediante arrastrar y soltar, «Abrir con» y menú contextual del Explorador de Windows.
+
+### Corregido / Fixed
+- Manejo de botones de radio y casillas AcroForm, cierres inesperados en editores en línea, fluidez al rellenar formularios, alineación vertical y descarte permanente de sesiones de recuperación rechazadas.
+
+## [1.0.0] - 2026-12-03
+
+### Añadido / Added
+- Soporte para PDFs grandes de GIS/CAD con rasterización vectorial/por teselas y flujos limpios de copia.
+- Cuadro de diálogo buscable de atajos de teclado y ratón, selección estándar de texto tipo oficina, gestos, menú contextual de página y búsqueda/selección en memoria sobre campos de formulario sin aplanar.
+
+## [0.12.2] - 2026-11-27
+
+### Añadido / Added
+- Firma visual con imagen (`PNG`/`JPG`/`WebP`) o PDF, indicador de página en pie de ventana, asociación de archivos PDF en macOS, guía visual bilingüe y capturas localizadas para Microsoft Store.
+
+### Corregido / Fixed
+- Estampado de firma visual, arrastre y reordenación en cuadrícula de páginas («Organizar páginas»), estado de firmas con certificados caducados y ajuste de cuadros de diálogo.
 
 ## [0.12.1] - 2026-11-24
 
