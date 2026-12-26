@@ -973,6 +973,9 @@ QFrame#newsCard { background: #fff; border: 1px solid #dce6e1; border-radius: 16
 QLabel#newsVersion { background: #e3f2ea; color: #236152; border-radius: 9px; padding: 3px 10px; font-size: 11px; font-weight: 700; }
 QLabel#newsTitle { color: #182a3d; font-size: 23px; font-weight: 700; }
 QLabel#newsText { color: #516472; font-size: 14px; }
+QWidget#newsWords { background: transparent; }
+QPushButton#newsClose { border-radius: 14px; }
+QPushButton#newsClose:hover { background: rgba(255, 255, 255, 150); }
 QFrame#updateStrip { background: #edf7f0; border-bottom: 1px solid #c5e0d4; }
 QFrame#updateStrip QLabel { color: #19483f; font-weight: 600; }
 QLabel#tourTitle { color: #19483f; font-weight: 700; }
@@ -1262,6 +1265,9 @@ QFrame#newsCard { background: #1c222b; border: 1px solid #344050; border-radius:
 QLabel#newsVersion { background: #19312d; color: #6ee7b7; border-radius: 9px; padding: 3px 10px; font-size: 11px; font-weight: 700; }
 QLabel#newsTitle { color: #f1f5f9; font-size: 23px; font-weight: 700; }
 QLabel#newsText { color: #a9b8c9; font-size: 14px; }
+QWidget#newsWords { background: transparent; }
+QPushButton#newsClose { border-radius: 14px; }
+QPushButton#newsClose:hover { background: rgba(255, 255, 255, 30); }
 QFrame#updateStrip { background: #172b26; border-bottom: 1px solid #26483e; }
 QFrame#updateStrip QLabel { color: #8ff0d4; font-weight: 600; }
 QLabel#tourTitle { color: #6ee7b7; font-weight: 700; }

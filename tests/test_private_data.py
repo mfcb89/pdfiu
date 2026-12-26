@@ -60,6 +60,26 @@ class PatternTests(unittest.TestCase):
                 self.assertEqual(self.found(f"con domicilio en {text}."), [("address", text)])
         self.assertEqual(self.found("Se cierra la avenida de la\nEl plazo es de 30 días."), [])
 
+    def test_english_name_stops_at_the_next_field(self):
+        self.assertEqual(self.found("Landlord\r\nLaura Bennett\r\nTenant\r\nDaniel Harper\r\n"),
+                         [("person", "Laura Bennett"), ("person", "Daniel Harper")])
+        self.assertEqual(self.found("Landlord: Ms Laura Bennett, of York"), [("person", "Laura Bennett")])
+
+    @unittest.skipUnless(READY, "needs the app dependencies")
+    def test_practice_contract_shows_the_search_at_its_best(self):
+        import pypdfium2
+        for name, expected in (
+            ("Anexo de ejemplo", ["Laura Giménez Ortega", "99999999R", "Calle de los Tilos, 14, 2.º A", "laura.gimenez@example.com",
+                                  "Martín Salas Prieto", "00000000T", "martin.salas@example.com", "Avenida de la Estación, 27, 3.º B",
+                                  "ES91 2100 0418 4502 0005 1332", "Laura Giménez Ortega", "Martín Salas Prieto"]),
+            ("Practice appendix", ["Laura Bennett", "14 Station Road", "020 7946 0958", "laura.bennett@example.com", "Daniel Harper",
+                                   "8 Mill Lane", "daniel.harper@example.com", "27 Park Street", "GB82 WEST 1234 5698 7654 32",
+                                   "Laura Bennett", "Daniel Harper"]),
+        ):
+            with self.subTest(name), pypdfium2.PdfDocument(ROOT / "assets" / "bienvenida" / f"{name}.pdf") as document:
+                text = document[0].get_textpage().get_text_range()
+                self.assertEqual([" ".join(value.split()) for kind, value in self.found(text) if kind != "money"], expected)
+
     def test_every_variant_finds_its_own_example(self):
         self.assertEqual({code for code, _, _ in (*NUMBERS, *NAMES)}, {variant.code for variant in VARIANTS})
         self.assertLessEqual({variant.kind for variant in VARIANTS}, set(KIND_LABELS))

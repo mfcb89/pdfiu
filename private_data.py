@@ -107,7 +107,8 @@ _STOP = (
     "parte|titular(?:es)?|en|el|la|los|las|se|por|para|con|que|del?|su|sus|al|y|artículo|ley|españa|ayer|hoy|según|señor|señora|"
     "apellidos?|nombre|nº|núm|número|página|datos|firma|comunidad|propietarios|sociedad|ayuntamiento|tribunal|juzgado|audiencia|"
     "ministerio|colegio|consejo|seguridad|social|civil|técnic[oa]|municipal|general|provincial|superior|oficial|propiedad|"
-    "dirección|localidad|provincia|municipio|población|pasaporte|expediente|referencia|importe|total|memoria|proyecto"
+    "dirección|localidad|provincia|municipio|población|pasaporte|expediente|referencia|importe|total|memoria|proyecto|"
+    "tenant|landlord|buyer|seller|witness|signature|signed|date|address|telephone|email"
 )
 _GAP_LINE = r"(?:[ \u00a0]+(?:\r?\n[ \u00a0]*)?|\r?\n[ \u00a0]*)"
 _SPACE = r"[ \u00a0]+"
@@ -224,7 +225,7 @@ def _person(titles, labels, names):
     first = _any_of(names.split())
     more = rf"(?:[ ](?:[A-ZÀ-Þ]\.|{_LINK.format(' ')}(?:(?:dos|das|da|do|di|della|von der|zu|le|la)[ ])?{_WORD}))"
     return (rf"(?:{titles})[ ](?P<value>{_WORD}{more}{{0,3}})",
-            rf"(?i:{labels})[ ]?:[ ]*(?P<value>{_WORD}{more}{{0,4}})",
+            rf"(?i:{labels})[ ]?:[ ]*(?:(?:{titles})[ ])?(?P<value>{_WORD}{more}{{0,4}})",
             rf"(?P<value>{first}{more}{{1,4}})")
 
 

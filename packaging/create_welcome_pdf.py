@@ -28,8 +28,8 @@ def label(page, value, x, y, *, size=11, color=INK, family="Helvetica"):
     page.drawString(x, y, value)
 
 
-def paragraph(page, value, x, top, width, *, size=12, leading=17, color=SUBTLE):
-    style = ParagraphStyle("copy", fontName="Helvetica", fontSize=size, leading=leading,
+def paragraph(page, value, x, top, width, *, size=12, leading=17, color=SUBTLE, family="Helvetica"):
+    style = ParagraphStyle("copy", fontName=family, fontSize=size, leading=leading,
                            textColor=color, alignment=TA_LEFT)
     block = Paragraph(value, style)
     _, height = block.wrap(width, 800)
@@ -83,7 +83,7 @@ def welcome(language):
         title, heading = "Welcome to PDFiu", "Your first merged PDF"
         intro = "Open, organize, and sign PDFs on your computer. In this tour, you’ll merge two practice PDFs and save the result."
         tip_title = "Everyday tools on page 2"
-        tip = "Find the exact menu paths for exporting, copying a page as an image, signing, unlocking, numbering and redacting."
+        tip = "Find the exact menu paths for exporting, copying a page as an image, signing, unlocking, numbering, redacting private data and summarizing with AI."
         outline = "Welcome"
         steps = english_steps
     else:
@@ -92,7 +92,7 @@ def welcome(language):
         title, heading = "Bienvenido a PDFiu", "Tu primer PDF unido"
         intro = "Abre, organiza y firma PDF desde tu equipo. En esta visita vas a unir dos documentos de ejemplo y guardar el resultado."
         tip_title = "Herramientas habituales en la página 2"
-        tip = "Consulta dónde exportar, copiar una página como imagen, firmar, desbloquear, numerar y censurar datos."
+        tip = "Consulta dónde exportar, copiar una página como imagen, firmar, desbloquear, numerar, censurar datos privados y resumir con IA."
         outline = "Bienvenida"
         steps = spanish_steps
     page.bookmarkPage("welcome")
@@ -137,8 +137,10 @@ def tool_guide(page, language):
              "<b>Edit › Headers and footers</b>. Enter your text and choose its position and page range."),
             ("Number pages",
              "<b>Edit › Number pages</b>. Choose a starting number, a position and the pages to number."),
-            ("Redact sensitive information",
-             "<b>Protect › Redact information</b>. Mark the areas, select <b>Save redacted copy…</b> and check the copy before sharing."),
+            ("Redact private data",
+             "<b>Protect › Redact information</b>. Detect private data automatically or mark areas, then save a redacted copy. Check it before sharing."),
+            ("Summarize with AI",
+             "<b>Document › Summarize with AI</b>. Optional. Set up your provider in Preferences. Each fact links to its page."),
         ]
     else:
         heading = "Herramientas del día a día"
@@ -159,41 +161,82 @@ def tool_guide(page, language):
              "<b>Editar › Encabezados y pies</b>. Escribe tu texto y elige la posición y el intervalo de páginas."),
             ("Numerar páginas",
              "<b>Editar › Numerar páginas</b>. Indica el número inicial, la posición y las páginas que quieres numerar."),
-            ("Censurar datos sensibles",
-             "<b>Proteger › Censurar datos</b>. Marca las zonas, pulsa <b>Guardar copia censurada…</b> y comprueba la copia antes de compartirla."),
+            ("Censurar datos privados",
+             "<b>Proteger › Censurar datos</b>. Detecta los datos privados automáticamente o marca zonas, y guarda una copia censurada. Compruébala antes de compartirla."),
+            ("Resumir con IA",
+             "<b>Documento › Resumir con IA</b>. Es opcional. Configura tu proveedor en Preferencias. Cada dato enlaza con su página."),
         ]
     page.bookmarkPage("tools")
     page.addOutlineEntry(heading, "tools")
     label(page, heading, MARGIN, 719, size=35, family="Times-Roman")
     paragraph(page, subtitle, MARGIN, 698, BODY_WIDTH, size=12, leading=17)
     for index, (title, detail) in enumerate(tools):
-        y = 663 - index * 69
+        y = 663 - index * 66
         rule(page, y)
         label(page, title, MARGIN, y - 22, size=13, family="Helvetica-Bold")
-        assert paragraph(page, detail, MARGIN, y - 30, BODY_WIDTH, size=11.5, leading=15) > y - 68
+        assert paragraph(page, detail, MARGIN, y - 30, BODY_WIDTH, size=11.5, leading=15) > y - 65
     page.showPage()
 
 
 def appendix(language):
+    """A contract to practice with. Every person and detail is invented, and the numbers are the usual test ones."""
     if language == "en":
         page = page_template("Practice appendix.pdf", "PDFiu practice appendix", "PRACTICE DOCUMENT",
                              "PDFiu   /   Practice appendix")
-        title, heading = "Practice appendix", "Check the order"
-        intro = "This is the second document in the tour. Merge it with the welcome guide to create a three-page PDF."
-        detail = ("If you keep the welcome guide first, this appendix will be the last page of the result. "
-                  "You can change the order in <b>Merge PDFs</b>.")
+        title, place = "Residential tenancy agreement", "Leeds, September 1, 2026"
+        sections = (
+            ("Parties", (
+                "Landlord: Ms Laura Bennett, of 14 Station Road, Leeds, telephone 020 7946 0958, email laura.bennett@example.com.",
+                "Tenant: Mr Daniel Harper, of 8 Mill Lane, York, email daniel.harper@example.com.")),
+            ("Terms", (
+                "<b>1. Property.</b> The landlord lets to the tenant the furnished flat at 27 Park Street, Leeds.",
+                "<b>2. Term.</b> The tenancy lasts twelve months and starts on September 1, 2026.",
+                "<b>3. Rent.</b> The rent is £850 a month, payable in the first five days to account GB82 WEST 1234 5698 7654 32.",
+                "<b>4. Deposit.</b> The tenant pays a deposit of £850 on signing. It is returned at the end, less any damage.",
+                "<b>5. Bills.</b> The tenant pays for electricity, water, and internet. The landlord pays the building charges.")),
+        )
+        signatures = ("Landlord", "Laura Bennett"), ("Tenant", "Daniel Harper")
+        tip_title = "Practice with this contract"
+        tip = ("All the details are invented. Choose <b>Protect › Redact information › Detect private data automatically…</b>, "
+               "review the list, and save a redacted copy. The names, addresses, and account will no longer be readable.")
     else:
         page = page_template("Anexo de ejemplo.pdf", "Anexo de ejemplo de PDFiu", "DOCUMENTO DE PRÁCTICA",
                              "PDFiu   /   Anexo de ejemplo")
-        title, heading = "Anexo de ejemplo", "Comprueba el orden"
-        intro = "Este es el segundo documento de la visita. Únelo a la bienvenida para crear un PDF de tres páginas."
-        detail = ("Si dejas la bienvenida primero, encontrarás este anexo en la última página del resultado. "
-                  "Puedes cambiar el orden en el diálogo <b>Unir PDFs</b>.")
-    label(page, title, MARGIN, 687, size=47, family="Times-Roman")
-    paragraph(page, intro, MARGIN, 657, 375, size=15, leading=22)
-    rule(page, 558)
-    label(page, heading, MARGIN, 522, size=24, family="Times-Roman")
-    paragraph(page, detail, MARGIN, 504, 380)
+        title, place = "Contrato de arrendamiento de vivienda", "Valencia, 1 de septiembre de 2026"
+        sections = (
+            ("Reunidos", (
+                "De una parte, doña Laura Giménez Ortega, con DNI 99999999R, domicilio en Calle de los Tilos, 14, 2.º A, "
+                "y correo laura.gimenez@example.com, como arrendadora.",
+                "De otra parte, don Martín Salas Prieto, con DNI 00000000T y correo martin.salas@example.com, como arrendatario.")),
+            ("Cláusulas", (
+                "<b>1. Objeto.</b> La arrendadora cede en alquiler la vivienda amueblada situada en Avenida de la Estación, 27, 3.º B.",
+                "<b>2. Duración.</b> El contrato dura doce meses y empieza el 1 de septiembre de 2026.",
+                "<b>3. Renta.</b> La renta es de 850 euros al mes. Se paga en los cinco primeros días en la cuenta ES91 2100 0418 4502 0005 1332.",
+                "<b>4. Fianza.</b> El arrendatario entrega 850 euros a la firma. Se devuelven al terminar, descontados los daños.",
+                "<b>5. Gastos.</b> El arrendatario paga la luz, el agua e internet. La arrendadora paga la comunidad.")),
+        )
+        signatures = ("La arrendadora", "Laura Giménez Ortega"), ("El arrendatario", "Martín Salas Prieto")
+        tip_title = "Practica con este contrato"
+        tip = ("Todos los datos son inventados. Elige <b>Proteger › Censurar datos › Detectar datos privados automáticamente…</b>, "
+               "revisa la lista y guarda una copia censurada. Los nombres, las direcciones y la cuenta ya no se podrán leer.")
+    label(page, title, MARGIN, 726, size=27, family="Times-Roman")
+    label(page, place, MARGIN, 706, size=12, color=SUBTLE, family="Times-Roman")
+    top = 684
+    for heading, paragraphs in sections:
+        label(page, heading, MARGIN, top - 12, size=15, family="Times-Bold")
+        top -= 23
+        for text in paragraphs:
+            top = paragraph(page, text, MARGIN, top, BODY_WIDTH, size=12.5, leading=17, color=INK, family="Times-Roman") - 7
+        top -= 9
+    assert top - 58 > 200
+    page.setFillColor(PANEL)
+    page.rect(MARGIN, 84, BODY_WIDTH, 96, fill=1, stroke=0)
+    label(page, tip_title, MARGIN + 17, 156, size=13, family="Helvetica-Bold")
+    assert paragraph(page, tip, MARGIN + 17, 146, BODY_WIDTH - 34, size=11, leading=16) > 88
+    for index, (role, name) in enumerate(signatures):
+        x = MARGIN + index * BODY_WIDTH / 2
+        label(page, role, x, top - 14, size=12, color=SUBTLE, family="Times-Roman")
+        label(page, name, x, top - 58, size=12.5, family="Times-Roman")
     page.showPage()
     page.save()
 

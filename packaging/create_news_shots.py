@@ -6,6 +6,7 @@ Every name and document here is invented. Never use a real document or an exampl
 import argparse
 import os
 from pathlib import Path
+from shutil import copyfile
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -17,71 +18,75 @@ SHOT = 46, 82, 824, 463  # Tabs, panel, and page, without the bars around them.
 
 TEXTS = {
     "es": {
-        "mill": ("Encargo del molino", "Restauración del Molino de la Loma", (
-            ("Quién lo encarga", "Doña Clara Montiel Roca, con DNI 99999999R y domicilio en Calle del Almendro, 14, 2.º A."),
-            ("Contacto", "Correo clara@molino.example. Preguntar por Clara Montiel Roca."),
-            ("Trabajo", "Reparar las cuatro aspas, cambiar el eje de roble y encalar la torre antes del otoño."),
-            ("Pago", "La mitad al empezar y el resto al terminar, en la cuenta ES91 2100 0418 4502 0005 1332."),
-            ("Firma", "Clara Montiel Roca"))),
-        "cakes": ("Concurso de tartas", "Concurso de tartas de Villaluna", (
-            ("Quién puede participar", "Cualquier persona aficionada a la repostería, sola o en pareja."),
-            ("Inscripción", "Cuesta 12 euros y se paga en la caseta de la plaza."),
-            ("Entrega", "Las tartas se entregan antes de las 11:00 del 9 de mayo."),
-            ("Premio", "La tarta ganadora recibe 300 euros y un delantal bordado."))),
-        "summary": "Son las bases de un concurso popular de repostería [p. 1].\n\n## Importes\n\n- **12 euros** de inscripción [p. 1].\n"
-                   "- **300 euros** y un delantal para la tarta ganadora [p. 1].\n\n## Fechas y plazos\n\n"
-                   "- Entrega **antes de las 11:00 del 9 de mayo** [p. 1].",
-        "mushrooms": ("Catálogo de setas", "Setas del bosque de Valdeniebla", (
-            ("Níscalo", "Sale en otoño bajo los pinos. Sombrero anaranjado con círculos."),
-            ("Seta de cardo", "Crece en prados secos. Carne firme y sabor suave."),
-            ("Trompeta amarilla", "Forma grupos entre el musgo. Tiene el pie hueco."))),
+        # The redaction cards use the contract of the guided tour, so people can try there what they see here.
+        "contract": ("Anexo de ejemplo", "Contrato de alquiler"),
+        "minutes": ("Acta de la junta", "Acta de la junta general ordinaria", "Comunidad de propietarios. 12 de marzo de 2026", (
+            ("1. Aprobación de las cuentas", "Se aprueban por unanimidad las cuentas de 2025. Los gastos fueron de 31.240 euros y queda un "
+             "saldo a favor de 4.180 euros."),
+            ("2. Presupuesto de 2026", "Se aprueba un presupuesto de 32.500 euros. Las cuotas ordinarias no cambian."),
+            ("3. Reparación de la cubierta", "Se presentan tres ofertas. Se elige la más económica, de 18.400 euros, con diez años de garantía."),
+            None,
+            ("4. Derrama", "La obra se paga con una derrama en cuatro cuotas. La primera vence el 30 de abril de 2026."),
+            ("5. Ruegos y preguntas", "El administrador pedirá precio para cambiar las luces del garaje antes del 15 de mayo."))),
+        "summary": "Acta de la junta de una comunidad de propietarios, celebrada el 12 de marzo de 2026 [p. 1].\n\n## Importes\n\n"
+                   "- Presupuesto de 2026: **32.500 euros** [p. 1].\n- Reparación de la cubierta: **18.400 euros** [p. 1].\n\n"
+                   "## Fechas y plazos\n\n- Primera cuota de la derrama: **30 de abril** [p. 2].\n"
+                   "- Precio de las luces del garaje: **antes del 15 de mayo** [p. 2].",
+        "report": ("Informe anual", "Informe anual de mantenimiento", "Edificio de oficinas. Ejercicio 2025", (
+            ("1. Alcance", "Este informe recoge las revisiones de climatización, ascensores y protección contra incendios."),
+            ("2. Resultado", "Se hicieron 46 revisiones. Se corrigieron 9 incidencias y quedan 2 pendientes de recibir material."),
+            ("3. Recomendaciones", "Conviene sustituir la bomba de circulación de la planta baja antes del próximo invierno."))),
         "redacted": "censurado", "compressed": "comprimido",
         "compressed_note": "Copia comprimida guardada: 1,8 MB en lugar de 6,4 MB.",
     },
     "en": {
-        "mill": ("Windmill order", "Repairs to the Hilltop Windmill", (
-            ("Client", "Ms Clara Whitlock, email clara@windmill.example. Ask for Clara Whitlock."),
-            ("Address", "14 Almond Street, Moonbrook."),
-            ("Work", "Repair the four sails, replace the oak shaft, and whitewash the tower before autumn."),
-            ("Payment", "Half at the start and half at the end, to account GB82 WEST 1234 5698 7654 32."),
-            ("Signature", "Clara Whitlock"))),
-        "cakes": ("Cake contest", "Moonbrook Cake Contest", (
-            ("Who can enter", "Anyone who loves baking, alone or with a partner."),
-            ("Entry", "It costs 12 euros, payable at the stand in the square."),
-            ("Delivery", "Cakes must be delivered before 11:00 on May 9."),
-            ("Prize", "The winning cake receives 300 euros and an embroidered apron."))),
-        "summary": "These are the rules of a local baking contest [p. 1].\n\n## Amounts\n\n- **12 euros** to enter [p. 1].\n"
-                   "- **300 euros** and an apron for the winning cake [p. 1].\n\n## Dates and deadlines\n\n"
-                   "- Delivery **before 11:00 on May 9** [p. 1].",
-        "mushrooms": ("Mushroom catalog", "Mushrooms of Mistvale Forest", (
-            ("Saffron milk cap", "Appears in autumn under pine trees. Orange cap with rings."),
-            ("King trumpet", "Grows in dry meadows. Firm flesh and mild flavor."),
-            ("Yellowfoot", "Forms groups in the moss. It has a hollow stem."))),
+        "contract": ("Practice appendix", "Tenancy agreement"),
+        "minutes": ("Meeting minutes", "Minutes of the annual general meeting", "Residents’ association. March 12, 2026", (
+            ("1. Approval of the accounts", "The 2025 accounts are approved unanimously. Expenses came to £31,240, leaving a balance of £4,180."),
+            ("2. Budget for 2026", "A budget of £32,500 is approved. The regular service charge does not change."),
+            ("3. Roof repairs", "Three quotes are presented. The lowest is chosen, at £18,400 with a ten-year guarantee."),
+            None,
+            ("4. Special charge", "The work is paid for with a special charge in four installments. The first is due on April 30, 2026."),
+            ("5. Any other business", "The managing agent will get a price for new garage lights before May 15."))),
+        "summary": "Minutes of a residents’ association meeting held on March 12, 2026 [p. 1].\n\n## Amounts\n\n"
+                   "- Budget for 2026: **£32,500** [p. 1].\n- Roof repairs: **£18,400** [p. 1].\n\n"
+                   "## Dates and deadlines\n\n- First installment of the special charge: **April 30** [p. 2].\n"
+                   "- Price for the garage lights: **before May 15** [p. 2].",
+        "report": ("Annual report", "Annual maintenance report", "Office building. Year 2025", (
+            ("1. Scope", "This report covers the inspections of the heating and cooling, elevators, and fire protection."),
+            ("2. Outcome", "There were 46 inspections. Nine faults were repaired, and two are waiting for parts."),
+            ("3. Recommendations", "The circulation pump on the ground floor should be replaced before next winter."))),
         "redacted": "redacted", "compressed": "compressed",
         "compressed_note": "Compressed copy saved: 1.8 MB instead of 6.4 MB.",
     },
 }
 
 
-def write_pdf(path, title, sections):
-    from reportlab.lib.colors import HexColor
+def write_pdf(path, title, subtitle, sections, top=790):
+    """Write a plain office document. None starts a new page."""
     from reportlab.lib.pagesizes import A4
     from reportlab.lib.styles import ParagraphStyle
     from reportlab.pdfgen.canvas import Canvas
     from reportlab.platypus import Paragraph
 
     page = Canvas(str(path), pagesize=A4)
-    page.setFillColor(HexColor("#317f72"))
-    page.rect(0, 822, A4[0], 20, fill=1, stroke=0)
-    top = 790
-    for text, size, color, gap in ((title, 25, "#182a3d", 22), *(
-            row for heading, body in sections for row in ((heading, 14, "#236152", 5), (body, 15, "#35415a", 17)))):
-        bold = size != 15
-        block = Paragraph(text, ParagraphStyle("text", fontName="Helvetica-Bold" if bold else "Helvetica", fontSize=size,
-                                               leading=size * 1.35, textColor=HexColor(color)))
-        height = block.wrap(A4[0] - 100, 800)[1]
-        block.drawOn(page, 50, top - height)
+
+    def write(text, size, gap, bold=False):
+        nonlocal top
+        block = Paragraph(text, ParagraphStyle("text", fontName="Times-Bold" if bold else "Times-Roman", fontSize=size, leading=size * 1.35))
+        height = block.wrap(A4[0] - 120, 800)[1]
+        block.drawOn(page, 60, top - height)
         top -= height + gap
+
+    write(title, 22, 2, bold=True)
+    write(subtitle, 13, 20)
+    for section in sections:
+        if section is None:
+            page.showPage()
+            top = 790
+            continue
+        write(section[0], 14, 3, bold=True)
+        write(section[1], 14, 14)
     page.save()
 
 
@@ -117,9 +122,9 @@ def capture(language, theme, output):
             assert widget.grab(area).save(str(output / f"{name}-{language}-{theme}.webp"), "WEBP", 90)
 
         def document(key, suffix=""):
-            name, title, sections = texts[key]
+            name, title, subtitle, sections = texts[key]
             path = folder / f"{name}{suffix}.pdf"
-            write_pdf(path, title, sections)
+            write_pdf(path, title, subtitle, sections, 730 if key == "report" else 790)  # Below the message.
             return path
 
         def window():
@@ -128,10 +133,12 @@ def capture(language, theme, output):
             result.show()
             return result
 
-        mill = document("mill")
+        practice, contract_name = texts["contract"]
+        contract = folder / f"{contract_name}.pdf"
+        copyfile(ROOT / "assets" / "bienvenida" / f"{practice}.pdf", contract)
         first = window()
-        first.new_work_document(mill)
-        matches, _ = locate_private_data(mill, lambda *_: None, kinds=KINDS)
+        first.new_work_document(contract)
+        matches, _ = locate_private_data(contract, lambda *_: None, kinds=KINDS)
         dialog = PrivateDataDialog(PrivateDataReview(matches), lambda match, width, height, zoom: render_around(
             first.view.pdfium_document(), match.page, match.boxes, width, height, zoom), lambda _: [], preferences)
         dialog.resize(1000, 562)  # Narrower columns would cut the names.
@@ -141,8 +148,8 @@ def capture(language, theme, output):
         boxes = {}
         for match in matches:
             boxes.setdefault(match.page, []).extend(match.boxes)
-        redacted = folder / f"{mill.stem} - {texts['redacted']}.pdf"
-        redact_copy(mill, redacted, boxes, lambda *_: None)
+        redacted = folder / f"{contract.stem} - {texts['redacted']}.pdf"
+        redact_copy(contract, redacted, boxes, lambda *_: None)
         first.open_copy(redacted, tr("Copia censurada guardada{0}.").format("") + " " +
                         tr("Comprobado: no queda ninguno de los {0} textos marcados.").format(len(matches)))
         first.toast.hide()  # The page matters more here, and the last picture shows the message.
@@ -153,7 +160,7 @@ def capture(language, theme, output):
         shoot(first, "censura")
 
         second = window()
-        second.new_work_document(document("cakes"))
+        second.new_work_document(document("minutes"))
         second.summaries[second.work_key] = Summary(texts["summary"], tr("Todo el documento"))
         second.summary_panel.show_summary(second.summaries[second.work_key])
         second.open_summary()
@@ -163,8 +170,8 @@ def capture(language, theme, output):
         shoot(second, "resumen")
 
         third = window()
-        third.new_work_document(document("mushrooms"))
-        third.open_copy(document("mushrooms", f" - {texts['compressed']}"), texts["compressed_note"])
+        third.new_work_document(document("report"))
+        third.open_copy(document("report", f" - {texts['compressed']}"), texts["compressed_note"])
         third.toggle_navigation()
         third.viewer_hud.setMaximumHeight(0)
         app.processEvents()

@@ -321,15 +321,24 @@ class WindowRegressionTests(unittest.TestCase):
                         self.assertTrue(picture_path(version, name, language, theme).is_file(), (name, language, theme))
         dialog = NewsCards(releases()[:1], self.window)
         dialog.open()
+        self.assertFalse(any(picture.isNull() for picture in dialog.picture.pictures))
         titles = [dialog.title.text()]
         for _ in dialog.cards[1:]:
             dialog.next.click()
+            dialog.slide.setCurrentTime(dialog.slide.duration())
             titles.append(dialog.title.text())
-            self.assertFalse(dialog.picture.current.isNull())
         self.assertEqual(titles, [title for _, _, title, _ in dialog.cards])
-        self.assertTrue(dialog.isVisible())
-        dialog.next.click()
-        self.assertFalse(dialog.isVisible())
+        self.assertEqual(dialog.fade.opacity(), 1)
+        crossed = NewsCards(releases()[:1], self.window)
+        crossed.open()
+        # The last button and the cross both close, once the card has faded out.
+        for window, close in ((dialog, dialog.next), (crossed, crossed.close_button)):
+            window.appear.setCurrentTime(window.appear.duration())
+            self.assertTrue(window.isVisible())
+            close.click()
+            self.assertTrue(window.isVisible())
+            window.appear.setCurrentTime(window.appear.duration())
+            self.assertFalse(window.isVisible())
 
     def test_default_reader_prompt_appears_once_a_week(self):
         window = self.window

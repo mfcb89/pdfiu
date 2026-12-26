@@ -6,12 +6,12 @@ The pictures come from packaging/create_news_shots.py, which uses invented names
 
 from pathlib import Path
 
-from PySide6.QtCore import QEasingCurve, QEvent, QPoint, QRect, QRectF, QSize, Qt, QVariantAnimation
+from PySide6.QtCore import QEasingCurve, QEvent, QPoint, QPointF, QRect, QRectF, QSize, QSizeF, Qt, QVariantAnimation
 from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPainterPath, QPixmap
-from PySide6.QtWidgets import QDialog, QFrame, QHBoxLayout, QLabel, QSizePolicy, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QDialog, QFrame, QGraphicsOpacityEffect, QHBoxLayout, QLabel, QSizePolicy, QVBoxLayout, QWidget
 
 import pdfiu_ui
-from pdfiu_views import button
+from pdfiu_views import button, icon_button
 from release_info import APP_NAME, is_newer_version
 from translations import current_language, tr
 
@@ -49,74 +49,86 @@ def picture_path(version, name, language, theme):
 
 
 class Picture(QWidget):
-    """The capture at the top of the card. A new one slides in from the side you are moving to."""
+    """The captures of all the cards in a row. The position says which one is in view, and half of one is 0.5."""
 
-    def __init__(self):
+    def __init__(self, paths):
         super().__init__()
-        self.current = self.leaving = QPixmap()
-        self.direction = 1
-        self.slide = QVariantAnimation(self, startValue=0.0, endValue=1.0, duration=260)
-        self.slide.setEasingCurve(QEasingCurve.Type.OutCubic)
-        self.slide.valueChanged.connect(lambda _: self.update())
+        self.pictures = [QPixmap(str(path)) for path in paths]
+        self.frames = {}
+        self.position = 0.0
 
-    def show_picture(self, pixmap, direction):
-        self.leaving, self.current, self.direction = self.current, pixmap, direction
-        self.slide.stop()
-        if self.isVisible() and not self.leaving.isNull():
-            self.slide.start()
+    def move_to(self, position):
+        self.position = position
         self.update()
+
+    def resizeEvent(self, event):
+        self.frames.clear()
+
+    def frame(self, index):
+        """Return the capture with its shadow at the size of the window, because scaling it in every step is slow."""
+        if index not in self.frames:
+            ratio = self.devicePixelRatioF()
+            frame = QPixmap((QSizeF(self.size()) * ratio).toSize())
+            frame.setDevicePixelRatio(ratio)
+            frame.fill(Qt.GlobalColor.transparent)
+            with QPainter(frame) as painter:
+                painter.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.SmoothPixmapTransform)
+                self.draw(painter, self.pictures[index], QRectF(self.rect()))
+            self.frames[index] = frame
+        return self.frames[index]
 
     def paintEvent(self, event):
         area = QRectF(self.rect())
         outline = QPainterPath()
         outline.addRoundedRect(area.adjusted(0, 0, 0, 20), 15, 15)
-        moving = self.slide.state() == QVariantAnimation.State.Running
-        offset = (1 - self.slide.currentValue()) * area.width() * self.direction if moving else 0
         with QPainter(self) as painter:
-            painter.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.SmoothPixmapTransform)
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
             painter.setClipPath(outline)
             stage = QLinearGradient(area.topLeft(), area.bottomRight())
             dark = pdfiu_ui._active_theme == "dark"
             stage.setColorAt(0, QColor("#1d4a42" if dark else "#bfe6d8"))
             stage.setColorAt(1, QColor("#16303f" if dark else "#d5e4f3"))
             painter.fillRect(area, stage)
-            if moving:
-                self.draw(painter, self.leaving, area.translated(offset - area.width() * self.direction, 0))
-            self.draw(painter, self.current, area.translated(offset, 0))
+            for index in range(len(self.pictures)):
+                if abs(index - self.position) < 1:
+                    painter.drawPixmap(QPointF((index - self.position) * area.width(), 0), self.frame(index))
 
     @staticmethod
     def draw(painter, pixmap, area):
         margin = area.width() / 18
         frame = area.adjusted(margin, margin * RATIO, -margin, -margin * RATIO)
-        painter.save()
         painter.setPen(Qt.PenStyle.NoPen)
         painter.setBrush(QColor(12, 30, 40, 5))
         for spread in range(1, 13):
             painter.drawRoundedRect(frame.adjusted(-spread, 4 - spread, spread, 6 + spread), 10 + spread, 10 + spread)
         shape = QPainterPath()
         shape.addRoundedRect(frame, 10, 10)
-        painter.setClipPath(shape, Qt.ClipOperation.IntersectClip)
+        painter.setClipPath(shape)
         painter.drawPixmap(frame, pixmap, QRectF(pixmap.rect()))
-        painter.restore()
 
 
 class Dots(QWidget):
     def __init__(self, count):
         super().__init__()
-        self.count, self.current = count, 0
+        self.count, self.position = count, 0.0
         self.setFixedSize(QSize(count * 16 + 12, 12))
+
+    def move_to(self, position):
+        self.position = position
+        self.update()
 
     def paintEvent(self, event):
         dark = pdfiu_ui._active_theme == "dark"
+        idle, chosen = (QColor("#3c4858"), QColor("#4fb39d")) if dark else (QColor("#cbd8d2"), QColor("#317f72"))
         with QPainter(self) as painter:
             painter.setRenderHint(QPainter.RenderHint.Antialiasing)
             painter.setPen(Qt.PenStyle.NoPen)
-            x = 0
+            x = 0.0
             for index in range(self.count):
-                chosen = index == self.current
-                painter.setBrush(QColor("#4fb39d" if chosen else "#3c4858") if dark else QColor("#317f72" if chosen else "#cbd8d2"))
-                painter.drawRoundedRect(QRectF(x, 2, 20 if chosen else 8, 8), 4, 4)
-                x += 28 if chosen else 16
+                near = max(0.0, 1 - abs(index - self.position))
+                painter.setBrush(QColor.fromRgbF(*(start + (end - start) * near for start, end in zip(idle.getRgbF(), chosen.getRgbF()))))
+                painter.drawRoundedRect(QRectF(x, 2, 8 + 12 * near, 8), 4, 4)
+                x += 16 + 12 * near
 
 
 class NewsCards(QDialog):
@@ -128,14 +140,17 @@ class NewsCards(QDialog):
         self.setWindowTitle(tr("Novedades de {0}").format(APP_NAME))
         self.cards = [(version, *card) for version, cards in news for card in cards]
         self.position = 0
+        self.closing = None
 
         self.card = QFrame(self, objectName="newsCard")
         layout = QVBoxLayout(self.card)
         layout.setContentsMargins(1, 1, 1, 22)
         layout.setSpacing(0)
-        self.picture = Picture()
+        self.picture = Picture([picture_path(version, name, current_language(), pdfiu_ui._active_theme)
+                                for version, name, _, _ in self.cards])
         layout.addWidget(self.picture)
-        body = QVBoxLayout()
+        words = QWidget(objectName="newsWords")
+        body = QVBoxLayout(words)
         body.setContentsMargins(30, 20, 30, 0)
         body.setSpacing(6)
         self.version = QLabel(objectName="newsVersion")
@@ -148,7 +163,9 @@ class NewsCards(QDialog):
         body.addWidget(self.version)
         body.addWidget(self.title)
         body.addWidget(self.explanation, 1)
-        layout.addLayout(body, 1)
+        self.fade = QGraphicsOpacityEffect(words, opacity=1.0)
+        words.setGraphicsEffect(self.fade)
+        layout.addWidget(words, 1)
         steps = QHBoxLayout()
         steps.setContentsMargins(30, 14, 30, 0)
         steps.setSpacing(8)
@@ -159,37 +176,94 @@ class NewsCards(QDialog):
         self.next = button("Siguiente", lambda: self.go(1), primary=True)
         self.next.setDefault(True)
         steps.addWidget(self.dots)
+        steps.addSpacing(8)
+        steps.addWidget(self.skip)  # Away from the other two, so no button moves when one of them hides.
         steps.addStretch(1)
+        for control in (self.back, self.next):
+            steps.addWidget(control)
         for control in (self.skip, self.back, self.next):
             control.setToolTip("")
-            steps.addWidget(control)
         layout.addLayout(steps)
+        self.close_button = icon_button(tr("Cerrar"), "close", self.reject, size=28, glyph_size=16)
+        self.close_button.setParent(self.card)
+        self.close_button.setObjectName("newsClose")
+
+        self.slide = QVariantAnimation(self, duration=380, easingCurve=QEasingCurve.Type.OutCubic)
+        self.slide.valueChanged.connect(self.place_cards)
+        self.appear = QVariantAnimation(self, easingCurve=QEasingCurve.Type.OutCubic)
+        self.appear.valueChanged.connect(self.place_window)
+        self.appear.finished.connect(self.finish_closing)
+        self.shown = 0.0
         parent.installEventFilter(self)
         self.cover_parent()
-        self.show_card(1)
+        self.write_card(0)
+        self.update_steps()
         self.next.setFocus()
 
     def go(self, step):
+        if self.closing is not None:
+            return
         if self.position + step == len(self.cards):
             self.accept()
         elif self.position + step >= 0:
             self.position += step
-            self.show_card(step)
+            self.update_steps()
+            # Start from where the picture is now, so quick clicks do not make it jump.
+            self.animate(self.slide, self.picture.position, float(self.position))
 
-    def show_card(self, direction):
-        version, name, title, explanation = self.cards[self.position]
-        path = picture_path(version, name, current_language(), pdfiu_ui._active_theme)
-        self.picture.show_picture(QPixmap(str(path)), direction)
+    @staticmethod
+    def animate(animation, start, end):
+        animation.stop()
+        animation.setStartValue(start)
+        animation.setEndValue(end)
+        animation.start()
+
+    def place_cards(self, position):
+        self.picture.move_to(position)
+        self.dots.move_to(position)
+        nearest = min(max(round(position), 0), len(self.cards) - 1)
+        if nearest != self.written:
+            self.write_card(nearest)
+        # The text goes out and the next one comes in halfway, while the picture passes.
+        self.fade.setOpacity(max(0.0, 1 - 2 * abs(position - nearest)))
+
+    def write_card(self, index):
+        self.written = index
+        version, _, title, explanation = self.cards[index]
         self.version.setText(f"{APP_NAME} {version}")
         self.title.setText(title)
         self.explanation.setText(explanation)
-        self.dots.current = self.position
-        self.dots.update()
+        self.setAccessibleDescription(f"{title}. {explanation}")
+
+    def update_steps(self):
         last = self.position == len(self.cards) - 1
         self.back.setVisible(self.position > 0)
         self.skip.setVisible(not last)
         self.next.setText(tr("Empezar") if last else tr("Siguiente"))
-        self.setAccessibleDescription(f"{title}. {explanation}")
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        if not event.spontaneous():
+            self.place_window(0.0)
+            self.appear.setDuration(260)
+            self.animate(self.appear, 0.0, 1.0)
+
+    def place_window(self, shown):
+        self.shown = shown
+        self.setWindowOpacity(shown)
+        self.place_card()
+
+    def done(self, result):
+        if self.closing is None and self.isVisible():
+            self.closing = result
+            self.appear.setDuration(150)
+            self.animate(self.appear, self.shown, 0.0)
+        elif not self.isVisible():
+            super().done(result)
+
+    def finish_closing(self):
+        if self.closing is not None:
+            super().done(self.closing)
 
     def cover_parent(self):
         parent = self.parentWidget()
@@ -197,11 +271,17 @@ class NewsCards(QDialog):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
+        self.place_card()
+
+    def place_card(self):
         words = 226
         width = int(min(780, self.width() - 48, (self.height() - 48 - words) / RATIO))
-        self.picture.setFixedHeight(int(width * RATIO))
-        height = self.picture.height() + words
-        self.card.setGeometry((self.width() - width) // 2, (self.height() - height) // 2, width, height)
+        height = int(width * RATIO) + words
+        self.picture.setFixedHeight(height - words)
+        rise = round(18 * (1 - self.shown))
+        self.card.setGeometry((self.width() - width) // 2, (self.height() - height) // 2 + rise, width, height)
+        self.close_button.move(width - self.close_button.width() - 8, 8)
+        self.close_button.raise_()
 
     def paintEvent(self, event):
         # A translucent window does not draw the background of its style sheet.

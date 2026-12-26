@@ -2160,7 +2160,11 @@ class PDFiu(QMainWindow):
             ("Desbloquear PDF", "Desbloquear PDF", "Usa este botón para crear una copia desbloqueada."),
             ("Encabezados y pies", "Encabezados y pies", "Aquí eliges el texto, su posición y las páginas donde se aplica."),
             ("Numerar páginas", "Numerar páginas…", "Aquí eliges el número inicial, la posición y las páginas."),
-            ("Censurar datos", "Censurar datos", "Abre este menú para detectar datos privados, marcar zonas y guardar una copia censurada."),
+            ("Censurar datos", "Censurar datos",
+             "Abre este menú y elige Detectar datos privados automáticamente. El contrato de ejemplo tiene datos inventados para probarlo."
+             if self.tour_paths else
+             "Abre este menú para detectar datos privados, marcar zonas y guardar una copia censurada."),
+            ("Resumir con IA", "Resumir con IA…", "Resume el documento con el proveedor que configures en Preferencias. Es opcional. Cada dato enlaza con su página."),
             ("Extraer páginas", "Más herramientas", "Abre Más herramientas para extraer páginas a un PDF independiente."),
             ("Añadir páginas arrastrando", "drag-pages", "Arrastra un PDF desde el Explorador entre las miniaturas. También puedes arrastrar páginas entre dos ventanas de PDFiu."),
             ("Comprimir archivo", "Comprimir PDF…", "Elige un nivel de compresión, estima el tamaño y comprueba la copia antes de guardarla."),
@@ -2205,7 +2209,7 @@ class PDFiu(QMainWindow):
             return
         key = self.tool_tour_entries()[self.tool_tour_index][1]
         label = {"Exportar": "Copiar página al portapapeles" if self.tool_tour_index == 2 else "Word (.docx)…",
-                 "Censurar datos": "Marcar zonas para censurar"}.get(key)
+                 "Censurar datos": "Detectar datos privados automáticamente…"}.get(key)
         if label is not None:
             action = next((action for action in menu.actions() if action.text() == tr(label) and action.isVisible()), None)
             if action is not None:
