@@ -290,6 +290,10 @@ class PrivateDataWindowTests(ServiceCase):
         from reportlab.pdfgen.canvas import Canvas
         import pdfiu
 
+        # The expected texts are in Spanish, whatever the language of the computer.
+        spanish = patch.multiple("translations", _language="es", _catalog={})
+        spanish.start()
+        self.addCleanup(spanish.stop)
         self.pdfiu = pdfiu
         self.app = QApplication.instance() or QApplication([])
         folder = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
